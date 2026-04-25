@@ -1,81 +1,267 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
-icon: 'rocket'
+title: "Get started with DirectX Tool Kit in minutes"
+description: "Add DirectXTK to a Direct3D 11 C++ project step by step: include headers, set up CommonStates, SpriteBatch, BasicEffect, and write your first render loop."
 ---
 
-## Get started in three steps
+This guide walks you through adding DirectXTK to an existing Direct3D 11 project and using the core APIs for the first time. By the end you will have a working render loop that uses `CommonStates`, `SpriteBatch`, and `BasicEffect`.
 
-Get your documentation site running locally and make your first customization.
+<Note>
+DirectXTK requires Visual Studio 2022 or later (or clang for Windows v12+) and the Windows 10 May 2020 Update SDK (19041) or later. It does **not** require the legacy DirectX SDK.
+</Note>
 
-### Step 1: Set up your local environment
+<Tip>
+The fastest way to get DirectXTK into a Visual Studio project is via NuGet. If you prefer package management across platforms, use vcpkg. For full control over build options and platform targets, build from source. See the [Building guide](/building) for all three methods in detail.
+</Tip>
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+<Steps>
 
-### Step 2: Deploy your changes
+<Step title="Add DirectXTK to your project">
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+Install the package using your preferred method.
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+<Tabs>
+  <Tab title="NuGet">
+    In Visual Studio, open **Tools > NuGet Package Manager > Manage NuGet Packages for Solution**. Search for one of the following package IDs and install it:
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    | Package ID | Target |
+    |---|---|
+    | `directxtk_desktop_win10` | Win32 desktop, Windows 10/11, VS 2022 |
+    | `directxtk_uwp` | Universal Windows Platform |
 
-### Step 3: Go live
+    NuGet automatically adds the `Inc\` directory to your include path and links the correct `.lib` for your configuration.
+  </Tab>
+  <Tab title="vcpkg">
+    ```bash
+    vcpkg install directxtk
+    ```
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    Then integrate with your build system:
+
+    ```bash
+    vcpkg integrate install
+    ```
+
+    For CMake projects using a vcpkg toolchain file, add to your `CMakeLists.txt`:
+
+    ```cmake
+    find_package(directxtk CONFIG REQUIRED)
+    target_link_libraries(MyApp PRIVATE Microsoft::DirectXTK)
+    ```
+  </Tab>
+  <Tab title="Build from source">
+    Clone the repository and add it as a subdirectory in your CMake project:
+
+    ```bash
+    git clone https://github.com/microsoft/DirectXTK.git
+    ```
+
+    ```cmake
+    add_subdirectory(DirectXTK)
+    target_link_libraries(MyApp PRIVATE DirectXTK)
+    ```
+
+    The `Inc\` directory is automatically added to your include path via the `DirectXTK` CMake target's public include interface.
+  </Tab>
+</Tabs>
+
+</Step>
+
+<Step title="Include the headers you need">
+
+Add the `Inc\` directory to your project's include path (NuGet and CMake do this automatically). Then include whichever headers your code uses. You do not need to include everything — only what you actually reference.
+
+```cpp
+// Common rendering helpers
+#include "CommonStates.h"
+#include "Effects.h"
+#include "SpriteBatch.h"
+#include "SpriteFont.h"
+
+// Texture loading
+#include "DDSTextureLoader.h"
+#include "WICTextureLoader.h"
+
+// Math wrapper
+#include "SimpleMath.h"
+
+using namespace DirectX;
+```
+
+<Note>
+All DirectXTK types are in the `DirectX` namespace. The library also uses a `DX11` inline namespace internally, so you may see `DirectX::DX11::SpriteBatch` in linker messages, but you do not need to write `DX11::` in your own code.
+</Note>
+
+</Step>
+
+<Step title="Create a CommonStates object">
+
+`CommonStates` is a factory that creates and caches the most commonly used Direct3D 11 state objects: blend states, depth-stencil states, rasterizer states, and sampler states. Construct one from your `ID3D11Device` once and keep it alive for the lifetime of your device.
+
+```cpp
+// Constructed once at startup, alongside your D3D device
+std::unique_ptr<CommonStates> m_states;
+
+// In your initialization code:
+m_states = std::make_unique<CommonStates>(m_d3dDevice.Get());
+```
+
+You can then pass these cached states to other DirectXTK objects or set them on the device context directly:
+
+```cpp
+// Example: use the opaque blend state for 3D rendering
+m_d3dContext->OMSetBlendState(m_states->Opaque(), nullptr, 0xFFFFFFFF);
+m_d3dContext->OMSetDepthStencilState(m_states->DepthDefault(), 0);
+m_d3dContext->RSSetState(m_states->CullCounterClockwise());
+```
+
+Available blend states: `Opaque`, `AlphaBlend`, `Additive`, `NonPremultiplied`.  
+Available depth-stencil states: `DepthNone`, `DepthDefault`, `DepthRead`, `DepthReverseZ`, `DepthReadReverseZ`.  
+Available rasterizer states: `CullNone`, `CullClockwise`, `CullCounterClockwise`, `Wireframe`.  
+Available sampler states: `PointWrap`, `PointClamp`, `LinearWrap`, `LinearClamp`, `AnisotropicWrap`, `AnisotropicClamp`.
+
+</Step>
+
+<Step title="Set up SpriteBatch for 2D rendering">
+
+`SpriteBatch` is constructed from an `ID3D11DeviceContext`. Wrap sprite drawing calls between `Begin()` and `End()` each frame.
+
+```cpp
+std::unique_ptr<SpriteBatch> m_spriteBatch;
+
+// Initialization:
+m_spriteBatch = std::make_unique<SpriteBatch>(m_d3dContext.Get());
+```
+
+Load a texture using `WICTextureLoader` or `DDSTextureLoader`, then draw it each frame:
+
+```cpp
+// Load a texture (done once at startup)
+Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_texture;
+DX::ThrowIfFailed(
+    CreateWICTextureFromFile(m_d3dDevice.Get(), L"Assets/sprite.png",
+                             nullptr, m_texture.ReleaseAndGetAddressOf())
+);
+
+// Per-frame rendering:
+m_spriteBatch->Begin(SpriteSortMode_Deferred,
+                     m_states->AlphaBlend());
+
+m_spriteBatch->Draw(m_texture.Get(), XMFLOAT2(100.f, 100.f));
+
+m_spriteBatch->End();
+```
+
+`SpriteBatch::Begin` accepts optional blend, sampler, depth-stencil, and rasterizer state overrides. Pass `nullptr` to use whatever state is already set on the context, or pass one of the `CommonStates` accessors shown above.
+
+</Step>
+
+<Step title="Set up BasicEffect for 3D rendering">
+
+`BasicEffect` is the most general-purpose built-in shader in DirectXTK. It supports per-vertex and per-pixel lighting with up to three directional lights, texturing, and fog.
+
+```cpp
+std::unique_ptr<BasicEffect> m_effect;
+
+// Initialization (device is ID3D11Device*):
+m_effect = std::make_unique<BasicEffect>(m_d3dDevice.Get());
+
+// Configure the effect
+m_effect->SetTextureEnabled(true);
+m_effect->SetLightingEnabled(true);
+m_effect->EnableDefaultLighting();  // Three-point lighting preset
+
+// Provide world, view, and projection matrices:
+m_effect->SetWorld(XMMatrixIdentity());
+m_effect->SetView(view);
+m_effect->SetProjection(projection);
+
+// Assign a texture:
+m_effect->SetTexture(m_texture.Get());
+```
+
+Apply the effect each frame before issuing draw calls:
+
+```cpp
+// Per-frame: apply the effect to the device context
+m_effect->Apply(m_d3dContext.Get());
+
+// Then draw your geometry using the input layout created from the effect's shader bytecode
+m_d3dContext->IASetInputLayout(m_inputLayout.Get());
+m_d3dContext->Draw(vertexCount, 0);
+```
+
+To create the matching input layout, retrieve the vertex shader bytecode from the effect:
+
+```cpp
+// Create input layout once at startup, after constructing the effect
+void const* shaderByteCode;
+size_t byteCodeLength;
+m_effect->GetVertexShaderBytecode(&shaderByteCode, &byteCodeLength);
+
+DX::ThrowIfFailed(
+    m_d3dDevice->CreateInputLayout(
+        VertexPositionNormalTexture::InputElements,
+        VertexPositionNormalTexture::InputElementCount,
+        shaderByteCode, byteCodeLength,
+        m_inputLayout.ReleaseAndGetAddressOf())
+);
+```
+
+</Step>
+
+<Step title="Minimal render loop">
+
+Putting it together, a minimal per-frame render function looks like this:
+
+```cpp
+void Render()
+{
+    // Clear the render target and depth buffer
+    m_d3dContext->ClearRenderTargetView(m_renderTargetView.Get(),
+                                        Colors::CornflowerBlue);
+    m_d3dContext->ClearDepthStencilView(m_depthStencilView.Get(),
+                                        D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL,
+                                        1.0f, 0);
+
+    // --- 3D rendering with BasicEffect ---
+    m_d3dContext->OMSetBlendState(m_states->Opaque(), nullptr, 0xFFFFFFFF);
+    m_d3dContext->OMSetDepthStencilState(m_states->DepthDefault(), 0);
+    m_d3dContext->RSSetState(m_states->CullCounterClockwise());
+
+    m_effect->SetView(m_view);
+    m_effect->SetProjection(m_projection);
+    m_effect->Apply(m_d3dContext.Get());
+
+    m_d3dContext->IASetInputLayout(m_inputLayout.Get());
+    // ... set vertex/index buffers and draw ...
+
+    // --- 2D rendering with SpriteBatch ---
+    m_spriteBatch->Begin(SpriteSortMode_Deferred, m_states->AlphaBlend());
+    m_spriteBatch->Draw(m_texture.Get(), XMFLOAT2(10.f, 10.f));
+    m_spriteBatch->End();
+
+    // Present
+    m_swapChain->Present(1, 0);
+}
+```
+
+</Step>
+
+</Steps>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Building" icon="hammer" href="/building">
+    Full instructions for NuGet, vcpkg, CMake presets, and MSBuild solution files across desktop, UWP, and Xbox GDK.
+  </Card>
+  <Card title="Effects & shaders" icon="wand-magic-sparkles" href="/rendering/effects">
+    Explore all built-in effects: PBR, normal maps, environment maps, skinning, and post-processing.
+  </Card>
+  <Card title="CommonStates" icon="toolbox" href="/utilities/common-states">
+    Full reference for all cached D3D state objects and when to use each.
+  </Card>
+  <Card title="Audio" icon="volume-high" href="/audio/overview">
+    Add XAudio2-based audio with AudioEngine, SoundEffect, and WaveBank.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

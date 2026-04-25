@@ -1,0 +1,234 @@
+---
+title: "Texture loading with DDSTextureLoader and WICTextureLoader"
+description: "Load DDS and WIC image formats into Direct3D 11 shader resources, capture screenshots with ScreenGrab, and manage loader flags and SRGB options."
+---
+
+DirectXTK provides two lightweight runtime texture loaders — `DDSTextureLoader` for GPU-optimized DDS files and `WICTextureLoader` for common image formats via the Windows Imaging Component — along with `ScreenGrab` for writing render target contents back to disk. All three headers live in the `DirectX` namespace and target `ID3D11Device`.
+
+<Note>
+These loaders are intentionally lightweight. For a full-featured DDS read/write and texture processing pipeline, use the [DirectXTex](https://github.com/microsoft/DirectXTex) library and its `texconv` tool instead.
+</Note>
+
+## DDSTextureLoader
+
+`DDSTextureLoader` reads `.dds` files and in-memory DDS blobs and creates the corresponding `ID3D11Resource` and `ID3D11ShaderResourceView` objects. DDS is the preferred format for GPU textures because it stores hardware-compressed formats (BC1–BC7), cubemaps, volume textures, and full mip chains that the GPU can consume directly without any format conversion.
+
+### DDS_LOADER_FLAGS
+
+The `DDS_LOADER_FLAGS` bitmask (introduced as a typed enum in the July 2022 release, replacing the earlier `bool forceSRGB` parameter) controls how the loader interprets the texture data:
+
+| Flag | Value | Description |
+|---|---|---|
+| `DDS_LOADER_DEFAULT` | `0x0` | Standard loader behavior with no overrides. |
+| `DDS_LOADER_FORCE_SRGB` | `0x1` | Upgrade the format to its SRGB equivalent, overriding any metadata in the file. |
+| `DDS_LOADER_IGNORE_SRGB` | `0x2` | Ignore any SRGB metadata in the DDS file and load the linear format as-is. |
+| `DDS_LOADER_IGNORE_MIPS` | `0x20` | Only load the top-level mip; discard all lower mip levels stored in the file. |
+
+Flags can be combined with `|` because the enum has `DEFINE_ENUM_FLAG_OPERATORS` applied.
+
+### Standard functions
+
+Use these overloads for the common case where you want a default `D3D11_USAGE_DEFAULT` immutable resource:
+
+```cpp
+// Load from a file path
+HRESULT CreateDDSTextureFromFile(
+    ID3D11Device*            d3dDevice,
+    const wchar_t*           szFileName,
+    ID3D11Resource**         texture,       // optional — pass nullptr to skip
+    ID3D11ShaderResourceView** textureView, // optional — pass nullptr to skip
+    size_t                   maxsize = 0,
+    DDS_ALPHA_MODE*          alphaMode = nullptr) noexcept;
+
+// Load from a memory buffer
+HRESULT CreateDDSTextureFromMemory(
+    ID3D11Device*            d3dDevice,
+    const uint8_t*           ddsData,
+    size_t                   ddsDataSize,
+    ID3D11Resource**         texture,
+    ID3D11ShaderResourceView** textureView,
+    size_t                   maxsize = 0,
+    DDS_ALPHA_MODE*          alphaMode = nullptr) noexcept;
+```
+
+Pass an `ID3D11DeviceContext*` as the second argument to enable auto-generated mipmaps for textures that do not already have a full mip chain:
+
+```cpp
+HRESULT CreateDDSTextureFromFile(
+    ID3D11Device*            d3dDevice,
+    ID3D11DeviceContext*     d3dContext,   // nullptr disables auto-gen mips
+    const wchar_t*           szFileName,
+    ID3D11Resource**         texture,
+    ID3D11ShaderResourceView** textureView,
+    size_t                   maxsize = 0,
+    DDS_ALPHA_MODE*          alphaMode = nullptr) noexcept;
+```
+
+`maxsize` limits the largest mip dimension loaded; pass `0` to use the full texture size.
+
+### Extended functions
+
+`CreateDDSTextureFromFileEx` and `CreateDDSTextureFromMemoryEx` expose every D3D11 resource creation parameter, including `D3D11_USAGE`, bind flags, CPU access flags, misc flags, and the full `DDS_LOADER_FLAGS` bitmask:
+
+```cpp
+HRESULT CreateDDSTextureFromFileEx(
+    ID3D11Device*            d3dDevice,
+    const wchar_t*           szFileName,
+    size_t                   maxsize,
+    D3D11_USAGE              usage,
+    unsigned int             bindFlags,
+    unsigned int             cpuAccessFlags,
+    unsigned int             miscFlags,
+    DDS_LOADER_FLAGS         loadFlags,
+    ID3D11Resource**         texture,
+    ID3D11ShaderResourceView** textureView,
+    DDS_ALPHA_MODE*          alphaMode = nullptr) noexcept;
+```
+
+### DDS_ALPHA_MODE
+
+The optional `alphaMode` output tells you how the alpha channel in the texture is encoded:
+
+| Value | Meaning |
+|---|---|
+| `DDS_ALPHA_MODE_UNKNOWN` | Alpha interpretation is not specified. |
+| `DDS_ALPHA_MODE_STRAIGHT` | Standard (un-premultiplied) alpha. |
+| `DDS_ALPHA_MODE_PREMULTIPLIED` | RGB channels have already been multiplied by alpha. |
+| `DDS_ALPHA_MODE_OPAQUE` | The texture has no meaningful alpha. |
+| `DDS_ALPHA_MODE_CUSTOM` | Alpha is used for a non-transparency purpose. |
+
+### XboxDDSTextureLoader
+
+On Xbox One titles (`_XBOX_ONE && _TITLE`), the same function signatures accept `ID3D11DeviceX*` and `ID3D11DeviceContextX*` instead of the standard D3D11 interfaces. The Xbox variant understands Xbox-specific texture tiling and memory layout optimizations embedded in some DDS files.
+
+---
+
+## WICTextureLoader
+
+`WICTextureLoader` uses the Windows Imaging Component (WIC) to decode common image formats — PNG, JPEG, BMP, GIF, TIFF, and others — into a 2D `ID3D11Texture2D`.
+
+<Warning>
+`CreateWICTexture*` functions are **not thread-safe** when you pass a device context for auto-generated mipmap support. Call them from a single thread per device context. The application must have called `CoInitializeEx` before using any WIC function.
+</Warning>
+
+### WIC_LOADER_FLAGS
+
+```cpp
+enum WIC_LOADER_FLAGS : uint32_t
+{
+    WIC_LOADER_DEFAULT      = 0,
+    WIC_LOADER_FORCE_SRGB   = 0x1,   // Force SRGB format upgrade
+    WIC_LOADER_IGNORE_SRGB  = 0x2,   // Ignore embedded SRGB metadata
+    WIC_LOADER_SRGB_DEFAULT = 0x4,   // Treat as SRGB if no color-space metadata present
+    WIC_LOADER_FIT_POW2     = 0x20,  // Resize down to nearest power-of-2 dimensions
+    WIC_LOADER_MAKE_SQUARE  = 0x40,  // Resize to make width == height
+    WIC_LOADER_FORCE_RGBA32 = 0x80,  // Always convert to 32-bit RGBA, skipping format optimizations
+};
+```
+
+### Standard functions
+
+```cpp
+// Load from a file path
+HRESULT CreateWICTextureFromFile(
+    ID3D11Device*            d3dDevice,
+    const wchar_t*           szFileName,
+    ID3D11Resource**         texture,
+    ID3D11ShaderResourceView** textureView,
+    size_t                   maxsize = 0) noexcept;
+
+// Load from a memory buffer
+HRESULT CreateWICTextureFromMemory(
+    ID3D11Device*            d3dDevice,
+    const uint8_t*           wicData,
+    size_t                   wicDataSize,
+    ID3D11Resource**         texture,
+    ID3D11ShaderResourceView** textureView,
+    size_t                   maxsize = 0) noexcept;
+```
+
+Pass an `ID3D11DeviceContext*` as the second argument to enable hardware-accelerated mipmap generation via `GenerateMips`:
+
+```cpp
+HRESULT CreateWICTextureFromFile(
+    ID3D11Device*            d3dDevice,
+    ID3D11DeviceContext*     d3dContext,
+    const wchar_t*           szFileName,
+    ID3D11Resource**         texture,
+    ID3D11ShaderResourceView** textureView,
+    size_t                   maxsize = 0) noexcept;
+```
+
+### Extended functions
+
+`CreateWICTextureFromFileEx` and `CreateWICTextureFromMemoryEx` give you full control over the D3D11 resource description and loader flags:
+
+```cpp
+HRESULT CreateWICTextureFromFileEx(
+    ID3D11Device*            d3dDevice,
+    const wchar_t*           szFileName,
+    size_t                   maxsize,
+    D3D11_USAGE              usage,
+    unsigned int             bindFlags,
+    unsigned int             cpuAccessFlags,
+    unsigned int             miscFlags,
+    WIC_LOADER_FLAGS         loadFlags,
+    ID3D11Resource**         texture,
+    ID3D11ShaderResourceView** textureView) noexcept;
+```
+
+<Tip>
+For textures you intend to modify at runtime (e.g., a staging texture for readback), pass `D3D11_USAGE_STAGING` and `D3D11_CPU_ACCESS_READ` through the `Ex` variants.
+</Tip>
+
+---
+
+## ScreenGrab
+
+`ScreenGrab` captures a live `ID3D11Resource` (typically a render target or swap-chain back buffer) and saves it to disk as a DDS or WIC-encoded image. It is useful for in-game screenshots and automated rendering tests.
+
+```cpp
+// Save as a raw DDS file (preserves exact format, including BC compression)
+HRESULT SaveDDSTextureToFile(
+    ID3D11DeviceContext* pContext,
+    ID3D11Resource*      pSource,
+    const wchar_t*       fileName) noexcept;
+
+// Save using a WIC container format (JPEG, PNG, BMP, TIFF, etc.)
+HRESULT SaveWICTextureToFile(
+    ID3D11DeviceContext*                         pContext,
+    ID3D11Resource*                              pSource,
+    REFGUID                                      guidContainerFormat,
+    const wchar_t*                               fileName,
+    const GUID*                                  targetFormat  = nullptr,
+    std::function<void(IPropertyBag2*)>          setCustomProps = nullptr,
+    bool                                         forceSRGB     = false);
+```
+
+Pass a WIC container GUID such as `GUID_ContainerFormatPng` or `GUID_ContainerFormatJpeg` for `guidContainerFormat`. The optional `targetFormat` pixel format GUID lets you control the output pixel format independent of the source resource format.
+
+<Note>
+`SaveWICTextureToFile` still uses the legacy `bool forceSRGB` parameter (unlike the loaders, which migrated to `DDS_LOADER_FLAGS` / `WIC_LOADER_FLAGS` in the July 2022 release). The screen-grab path was not updated in that release.
+</Note>
+
+### Usage example
+
+```cpp
+#include "ScreenGrab.h"
+#include <wincodec.h>
+
+// After rendering a frame, capture the back buffer:
+ComPtr<ID3D11Texture2D> backBuffer;
+swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
+
+HRESULT hr = DirectX::SaveWICTextureToFile(
+    d3dContext,
+    backBuffer.Get(),
+    GUID_ContainerFormatPng,
+    L"screenshot.png");
+
+if (FAILED(hr))
+{
+    // Handle error
+}
+```

@@ -1,0 +1,162 @@
+---
+title: "CommonStates: reusable Direct3D 11 state objects"
+description: "Create and reuse standard D3D11 blend, depth-stencil, rasterizer, and sampler state objects without writing boilerplate descriptor structs."
+---
+
+`CommonStates` is a factory class that creates and caches a standard set of Direct3D 11 pipeline state objects. Instead of filling out `D3D11_BLEND_DESC`, `D3D11_RASTERIZER_DESC`, and similar structures by hand every time you need a common configuration, you construct one `CommonStates` instance per device and call named accessors to get raw `ID3D11*State` pointers you can pass directly to the device context.
+
+```cpp
+#include "CommonStates.h"
+
+// Create once, per device
+auto states = std::make_unique<DirectX::CommonStates>(d3dDevice);
+
+// Use whenever you need a state object
+d3dContext->OMSetBlendState(states->AlphaBlend(), nullptr, 0xFFFFFFFF);
+d3dContext->RSSetState(states->CullNone());
+d3dContext->OMSetDepthStencilState(states->DepthDefault(), 0);
+
+auto sampler = states->LinearClamp();
+d3dContext->PSSetSamplers(0, 1, &sampler);
+```
+
+`CommonStates` is move-constructible and move-assignable but not copyable. The underlying state objects are created lazily on first access and then cached for the lifetime of the `CommonStates` instance.
+
+---
+
+## Blend states
+
+Blend states control how the output merger combines pixel shader output with the existing render target contents.
+
+<CardGroup cols={2}>
+  <Card title="Opaque">
+    No blending. The pixel shader output completely replaces the render target. Equivalent to setting `BlendEnable = FALSE` on all render targets.
+  </Card>
+  <Card title="AlphaBlend">
+    Standard premultiplied-alpha blending: `result = src + dest × (1 - src.a)`. Use this with textures whose RGB channels have already been multiplied by alpha.
+  </Card>
+  <Card title="Additive">
+    Adds the source color to the destination without any alpha masking: `result = src + dest`. Common for particle effects, glows, and light shafts.
+  </Card>
+  <Card title="NonPremultiplied">
+    Straight-alpha blending: `result = src × src.a + dest × (1 - src.a)`. Use this when your texture stores un-premultiplied alpha.
+  </Card>
+</CardGroup>
+
+```cpp
+ID3D11BlendState* __cdecl Opaque() const;
+ID3D11BlendState* __cdecl AlphaBlend() const;
+ID3D11BlendState* __cdecl Additive() const;
+ID3D11BlendState* __cdecl NonPremultiplied() const;
+```
+
+---
+
+## Depth-stencil states
+
+Depth-stencil states govern depth testing and depth writes against the depth-stencil buffer.
+
+| Accessor | Depth test | Depth write | Notes |
+|---|---|---|---|
+| `DepthNone()` | Disabled | Disabled | Disables all depth operations. Use for 2D overlays. |
+| `DepthDefault()` | `LESS` | Enabled | Standard opaque rendering. |
+| `DepthRead()` | `LESS` | Disabled | Read-only depth; useful for transparent passes. |
+| `DepthReverseZ()` | `GREATER_EQUAL` | Enabled | Reversed-Z for improved floating-point precision on deep scenes. |
+| `DepthReadReverseZ()` | `GREATER_EQUAL` | Disabled | Read-only reversed-Z for transparent passes in a reversed-Z scene. |
+
+```cpp
+ID3D11DepthStencilState* __cdecl DepthNone() const;
+ID3D11DepthStencilState* __cdecl DepthDefault() const;
+ID3D11DepthStencilState* __cdecl DepthRead() const;
+ID3D11DepthStencilState* __cdecl DepthReverseZ() const;
+ID3D11DepthStencilState* __cdecl DepthReadReverseZ() const;
+```
+
+<Tip>
+Reversed-Z (`DepthReverseZ` / `DepthReadReverseZ`) dramatically improves depth precision for scenes with large far-plane distances by mapping the near plane to 1.0 and the far plane to 0.0. This requires a matching projection matrix adjustment — see `XMMatrixPerspectiveFovRH` with a negated near/far relationship.
+</Tip>
+
+---
+
+## Rasterizer states
+
+Rasterizer states control triangle winding-order culling and fill mode.
+
+<CardGroup cols={2}>
+  <Card title="CullNone">
+    Disables back-face culling. Both front- and back-facing triangles are rasterized. Use for double-sided surfaces such as leaves or thin fabric.
+  </Card>
+  <Card title="CullClockwise">
+    Culls triangles whose vertices appear in clockwise order in screen space. D3D11's default for left-handed coordinate systems.
+  </Card>
+  <Card title="CullCounterClockwise">
+    Culls triangles whose vertices appear in counter-clockwise order in screen space. Use with right-handed coordinate system geometry.
+  </Card>
+  <Card title="Wireframe">
+    Renders triangles as wireframe lines instead of solid fills, with back-face culling disabled. Useful for debugging geometry.
+  </Card>
+</CardGroup>
+
+```cpp
+ID3D11RasterizerState* __cdecl CullNone() const;
+ID3D11RasterizerState* __cdecl CullClockwise() const;
+ID3D11RasterizerState* __cdecl CullCounterClockwise() const;
+ID3D11RasterizerState* __cdecl Wireframe() const;
+```
+
+---
+
+## Sampler states
+
+Sampler states define how texels are fetched and filtered when a shader samples a texture.
+
+| Accessor | Filter | Address mode |
+|---|---|---|
+| `PointWrap()` | Nearest-neighbor | Wrap |
+| `PointClamp()` | Nearest-neighbor | Clamp to edge |
+| `LinearWrap()` | Bilinear | Wrap |
+| `LinearClamp()` | Bilinear | Clamp to edge |
+| `AnisotropicWrap()` | Anisotropic (max 4×) | Wrap |
+| `AnisotropicClamp()` | Anisotropic (max 4×) | Clamp to edge |
+
+```cpp
+ID3D11SamplerState* __cdecl PointWrap() const;
+ID3D11SamplerState* __cdecl PointClamp() const;
+ID3D11SamplerState* __cdecl LinearWrap() const;
+ID3D11SamplerState* __cdecl LinearClamp() const;
+ID3D11SamplerState* __cdecl AnisotropicWrap() const;
+ID3D11SamplerState* __cdecl AnisotropicClamp() const;
+```
+
+---
+
+## Full usage example
+
+The following snippet shows a typical sprite rendering setup that combines multiple state categories:
+
+```cpp
+#include "CommonStates.h"
+
+// Construction — do this once during device initialization
+DirectX::CommonStates states(d3dDevice);
+
+// --- Render opaque geometry ---
+d3dContext->OMSetBlendState(states.Opaque(), nullptr, 0xFFFFFFFF);
+d3dContext->OMSetDepthStencilState(states.DepthDefault(), 0);
+d3dContext->RSSetState(states.CullCounterClockwise());
+
+auto sampler = states.AnisotropicWrap();
+d3dContext->PSSetSamplers(0, 1, &sampler);
+
+// ... draw opaque meshes ...
+
+// --- Render transparent geometry ---
+d3dContext->OMSetBlendState(states.AlphaBlend(), nullptr, 0xFFFFFFFF);
+d3dContext->OMSetDepthStencilState(states.DepthRead(), 0);
+
+// ... draw transparent meshes back-to-front ...
+```
+
+<Note>
+`CommonStates` returns raw COM interface pointers without an `AddRef`. Do not release the returned pointers — they remain valid for as long as the `CommonStates` object exists. If you need to keep a reference independently, call `AddRef` on the returned pointer and store a `ComPtr`.
+</Note>

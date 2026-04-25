@@ -1,0 +1,200 @@
+---
+title: "Geometric primitives: 3D shapes in DirectX Tool Kit"
+description: "Create and render procedural 3D shapes—boxes, spheres, cylinders, tori, teapots, and more—with GeometricPrimitive and optional custom effects."
+---
+
+`GeometricPrimitive` generates GPU-ready vertex and index buffers for common 3D shapes. Each shape is a `std::unique_ptr<GeometricPrimitive>` produced by a static factory method. You can draw it with a single line using the built-in `BasicEffect`, or supply your own `IEffect` and `ID3D11InputLayout` for full control.
+
+Every `GeometricPrimitive` uses `VertexPositionNormalTexture` as its vertex type (position, normal, and one UV channel).
+
+`GeometricPrimitive` is declared in `GeometricPrimitive.h` inside `namespace DirectX::DX11`.
+
+## Available primitives
+
+| Factory method | Notable parameters | Description |
+|---|---|---|
+| `CreateCube` | `size = 1` | Axis-aligned cube with uniform sides |
+| `CreateBox` | `XMFLOAT3 size` | Axis-aligned box with independent side lengths |
+| `CreateSphere` | `diameter = 1`, `tessellation = 16` | UV sphere |
+| `CreateGeoSphere` | `diameter = 1`, `tessellation = 3` | Geodesic sphere (icosphere subdivision) |
+| `CreateCylinder` | `height = 1`, `diameter = 1`, `tessellation = 32` | Cylinder with capped ends |
+| `CreateCone` | `diameter = 1`, `height = 1`, `tessellation = 32` | Cone with a capped base |
+| `CreateTorus` | `diameter = 1`, `thickness = 0.333f`, `tessellation = 32` | Torus (donut) |
+| `CreateTetrahedron` | `size = 1` | 4-sided Platonic solid |
+| `CreateOctahedron` | `size = 1` | 8-sided Platonic solid |
+| `CreateDodecahedron` | `size = 1` | 12-sided Platonic solid |
+| `CreateIcosahedron` | `size = 1` | 20-sided Platonic solid |
+| `CreateTeapot` | `size = 1`, `tessellation = 8` | Utah teapot (Bézier patches) |
+| `CreateCustom` | `VertexCollection`, `IndexCollection` | User-supplied vertex and index data |
+
+All factory methods accept `ID3D11DeviceContext*` as the first argument and return `std::unique_ptr<GeometricPrimitive>`.
+
+## Factory method signatures
+
+```cpp
+// Uniform cube
+static std::unique_ptr<GeometricPrimitive> __cdecl CreateCube(
+    _In_ ID3D11DeviceContext* deviceContext,
+    float size = 1,
+    bool rhcoords = true);
+
+// Non-uniform box
+static std::unique_ptr<GeometricPrimitive> __cdecl CreateBox(
+    _In_ ID3D11DeviceContext* deviceContext,
+    const XMFLOAT3& size,
+    bool rhcoords = true, bool invertn = false);
+
+// UV sphere
+static std::unique_ptr<GeometricPrimitive> __cdecl CreateSphere(
+    _In_ ID3D11DeviceContext* deviceContext,
+    float diameter = 1, size_t tessellation = 16,
+    bool rhcoords = true, bool invertn = false);
+
+// Geodesic sphere
+static std::unique_ptr<GeometricPrimitive> __cdecl CreateGeoSphere(
+    _In_ ID3D11DeviceContext* deviceContext,
+    float diameter = 1, size_t tessellation = 3,
+    bool rhcoords = true);
+
+// Cylinder
+static std::unique_ptr<GeometricPrimitive> __cdecl CreateCylinder(
+    _In_ ID3D11DeviceContext* deviceContext,
+    float height = 1, float diameter = 1, size_t tessellation = 32,
+    bool rhcoords = true);
+
+// Torus
+static std::unique_ptr<GeometricPrimitive> __cdecl CreateTorus(
+    _In_ ID3D11DeviceContext* deviceContext,
+    float diameter = 1, float thickness = 0.333f, size_t tessellation = 32,
+    bool rhcoords = true);
+
+// Utah teapot
+static std::unique_ptr<GeometricPrimitive> __cdecl CreateTeapot(
+    _In_ ID3D11DeviceContext* deviceContext,
+    float size = 1, size_t tessellation = 8,
+    bool rhcoords = true);
+
+// Custom geometry
+static std::unique_ptr<GeometricPrimitive> __cdecl CreateCustom(
+    _In_ ID3D11DeviceContext* deviceContext,
+    const VertexCollection& vertices,
+    const IndexCollection& indices);
+```
+
+`rhcoords = true` produces right-handed (counter-clockwise) winding. Set `rhcoords = false` for left-handed (clockwise) winding. `invertn = true` flips normals inward (useful for skyboxes).
+
+## Drawing with the built-in effect
+
+The simplest `Draw` overload internally creates a `BasicEffect` and handles all state setup:
+
+```cpp
+void XM_CALLCONV Draw(
+    FXMMATRIX world, CXMMATRIX view, CXMMATRIX projection,
+    FXMVECTOR color    = Colors::White,
+    ID3D11ShaderResourceView* texture = nullptr,
+    bool wireframe     = false,
+    std::function<void()> setCustomState = nullptr) const;
+```
+
+Example:
+
+```cpp
+auto sphere = DirectX::GeometricPrimitive::CreateSphere(deviceContext, 2.f, 32);
+
+// Solid, white, no texture
+sphere->Draw(world, view, proj);
+
+// Textured
+sphere->Draw(world, view, proj, DirectX::Colors::White, myTextureSRV);
+
+// Wireframe
+sphere->Draw(world, view, proj, DirectX::Colors::LimeGreen,
+             nullptr, /*wireframe=*/true);
+```
+
+## Drawing with a custom effect
+
+<Steps>
+  <Step title="Create the primitive and effect">
+    ```cpp
+    auto torus = DirectX::GeometricPrimitive::CreateTorus(deviceContext, 2.f, 0.5f, 64);
+
+    auto effect = std::make_unique<DirectX::NormalMapEffect>(device);
+    effect->EnableDefaultLighting();
+    effect->SetTexture(albedoSRV);
+    effect->SetNormalTexture(normalSRV);
+    ```
+  </Step>
+  <Step title="Create an input layout from the primitive">
+    ```cpp
+    Microsoft::WRL::ComPtr<ID3D11InputLayout> inputLayout;
+    torus->CreateInputLayout(effect.get(), inputLayout.GetAddressOf());
+    ```
+  </Step>
+  <Step title="Render each frame">
+    ```cpp
+    effect->SetMatrices(world, view, proj);
+
+    torus->Draw(effect.get(), inputLayout.Get(),
+                /*alpha=*/false, /*wireframe=*/false);
+    ```
+  </Step>
+</Steps>
+
+## Alpha blending
+
+Pass `alpha = true` to the custom-effect `Draw` overload to enable premultiplied-alpha blending via `CommonStates`. This is necessary when your texture contains transparency.
+
+```cpp
+primitive->Draw(effect.get(), inputLayout.Get(), /*alpha=*/true);
+```
+
+## Instanced drawing
+
+`DrawInstanced` lets you render multiple copies of a primitive in one draw call:
+
+```cpp
+primitive->DrawInstanced(
+    effect.get(), inputLayout.Get(),
+    instanceCount,
+    /*alpha=*/false, /*wireframe=*/false,
+    /*startInstanceLocation=*/0);
+```
+
+## Getting raw vertex/index data
+
+Each factory method has a second overload that fills `std::vector` instead of creating GPU buffers. Use these when you need the raw data for physics, collision, or custom mesh processing:
+
+```cpp
+DirectX::GeometricPrimitive::VertexCollection vertices;
+DirectX::GeometricPrimitive::IndexCollection  indices;
+
+DirectX::GeometricPrimitive::CreateSphere(vertices, indices, 2.f, 16);
+```
+
+## Reverse-Z depth buffer
+
+Call the static helper to enable reverse-Z (maximizes depth precision):
+
+```cpp
+DirectX::GeometricPrimitive::SetDepthBufferMode(/*reverseZ=*/true);
+```
+
+<Note>
+All primitives default to right-handed (counter-clockwise) winding. If you mix them with left-handed geometry or a custom rasterizer state that culls counter-clockwise faces, pass `rhcoords = false` to the factory method.
+</Note>
+
+<Warning>
+The `CreateTeapot` implementation is a novelty; it uses a relatively low Bézier-patch tessellation at `tessellation = 8`. Increase this value for smoother silhouettes, but note that GPU memory usage grows quadratically.
+</Warning>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Effects" href="/rendering/effects">
+    Create BasicEffect, NormalMapEffect, or PBREffect to use with custom-effect Draw.
+  </Card>
+  <Card title="Models" href="/rendering/models">
+    Load full asset models from CMO, SDKMESH, or VBO files.
+  </Card>
+</CardGroup>

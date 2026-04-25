@@ -1,0 +1,270 @@
+---
+title: "SimpleMath: C++ math wrapper for DirectXMath"
+description: "DirectX::SimpleMath wraps DirectXMath with operator-friendly Vector, Matrix, Quaternion, and Color types that convert implicitly to raw DirectXMath SIMD types."
+---
+
+`SimpleMath` is a C++ wrapper layer over [DirectXMath](https://learn.microsoft.com/en-us/windows/win32/dxmath/directxmath-portal) included in DirectXTK. It exposes the same SIMD-accelerated math as `XMVECTOR` and `XMMATRIX`, but through conventional C++ structs with constructors, operator overloads, and named methods — so your game code stays readable without sacrificing performance.
+
+Include the header to get started:
+
+```cpp
+#include "SimpleMath.h"
+
+using namespace DirectX::SimpleMath;
+```
+
+<Note>
+`SimpleMath.h` includes `DirectXMath.h`, `DirectXPackedVector.h`, and `DirectXCollision.h` automatically. You do not need to include them separately.
+</Note>
+
+## Types in DirectX::SimpleMath
+
+| Type | Base type | Description |
+|---|---|---|
+| `Rectangle` | — | Integer 2D rectangle with `x`, `y`, `width`, `height` |
+| `Vector2` | `XMFLOAT2` | 2D floating-point vector |
+| `Vector3` | `XMFLOAT3` | 3D floating-point vector |
+| `Vector4` | `XMFLOAT4` | 4D floating-point vector |
+| `Matrix` | `XMFLOAT4X4` | 4×4 row-major matrix (right-handed coordinates) |
+| `Quaternion` | `XMFLOAT4` | Unit quaternion for rotations |
+| `Plane` | `XMFLOAT4` | Plane equation `ax + by + cz + d = 0` |
+| `Ray` | — | Origin + direction ray for intersection tests |
+| `Color` | `XMFLOAT4` | RGBA color with `R()`, `G()`, `B()`, `A()` accessors |
+| `BoundingBox` | `DirectX::BoundingBox` | Axis-aligned bounding box |
+| `BoundingSphere` | `DirectX::BoundingSphere` | Sphere for broad-phase collision |
+| `BoundingOrientedBox` | `DirectX::BoundingOrientedBox` | Oriented bounding box |
+| `BoundingFrustum` | `DirectX::BoundingFrustum` | View frustum for culling |
+
+Every struct that wraps a DirectXMath storage type (`XMFLOAT2`, `XMFLOAT3`, etc.) provides an implicit `operator XMVECTOR()` conversion. This means you can pass `Vector3`, `Vector4`, and `Quaternion` directly to any DirectXMath intrinsic that accepts `FXMVECTOR` without an explicit cast.
+
+---
+
+## Vector3
+
+### Construction and arithmetic
+
+```cpp
+Vector3 a(1.0f, 2.0f, 3.0f);
+Vector3 b(4.0f, 5.0f, 6.0f);
+
+Vector3 sum  = a + b;        // (5, 7, 9)
+Vector3 diff = b - a;        // (3, 3, 3)
+Vector3 scaled = a * 2.0f;   // (2, 4, 6)
+a += b;                      // in-place add
+```
+
+Built-in constant directions:
+
+```cpp
+Vector3 up      = Vector3::Up;       // (0,  1,  0)
+Vector3 forward = Vector3::Forward;  // (0,  0, -1)
+Vector3 right   = Vector3::Right;    // (1,  0,  0)
+Vector3 zero    = Vector3::Zero;     // (0,  0,  0)
+```
+
+### Dot product, cross product, and length
+
+```cpp
+float dot   = a.Dot(b);              // scalar dot product
+Vector3 cross = a.Cross(b);          // perpendicular vector
+
+float len   = a.Length();            // Euclidean length
+float len2  = a.LengthSquared();     // cheaper, avoids sqrt
+```
+
+### Normalize
+
+```cpp
+a.Normalize();                       // normalizes a in-place
+
+Vector3 n;
+a.Normalize(n);                      // writes result to n, leaves a unchanged
+```
+
+### Transform
+
+```cpp
+Matrix world = Matrix::CreateTranslation(10.f, 0.f, 0.f);
+
+Vector3 worldPos = Vector3::Transform(a, world);
+// Applies the full 4x4 transform (including translation)
+
+Vector3 dir = Vector3::TransformNormal(a, world);
+// Applies only the 3x3 rotation/scale part — correct for normals
+```
+
+### Interpolation and distance
+
+```cpp
+Vector3 lerped = Vector3::Lerp(a, b, 0.5f);  // midpoint
+float dist     = Vector3::Distance(a, b);
+```
+
+---
+
+## Matrix
+
+`Matrix` defaults to the identity matrix on construction and uses right-handed coordinates.
+
+### Camera and projection matrices
+
+```cpp
+Vector3 eye(0.f, 2.f, -10.f);
+Vector3 target(0.f, 0.f, 0.f);
+Vector3 up = Vector3::Up;
+
+Matrix view = Matrix::CreateLookAt(eye, target, up);
+
+float fovY       = XM_PIDIV4;     // 45 degrees in radians
+float aspectRatio = 16.f / 9.f;
+float nearZ      = 0.1f;
+float farZ       = 1000.f;
+
+Matrix proj = Matrix::CreatePerspectiveFieldOfView(fovY, aspectRatio, nearZ, farZ);
+```
+
+### World transforms
+
+```cpp
+Matrix translation = Matrix::CreateTranslation(5.f, 0.f, 0.f);
+Matrix rotationY   = Matrix::CreateRotationY(XM_PI / 4.f);  // 45 degrees
+Matrix scale       = Matrix::CreateScale(2.f);
+
+// Combine: scale → rotate → translate (right-to-left application)
+Matrix world = scale * rotationY * translation;
+```
+
+### Matrix operations
+
+```cpp
+Matrix m = view * proj;
+
+Matrix t = m.Transpose();   // returns transposed copy
+Matrix inv = m.Invert();    // returns inverse (uses determinant internally)
+float det = m.Determinant();
+
+// Decompose a world matrix back into components
+Vector3 scaleOut;
+Quaternion rotOut;
+Vector3 transOut;
+world.Decompose(scaleOut, rotOut, transOut);
+```
+
+### Extracting direction vectors
+
+```cpp
+Vector3 fwd  = world.Forward();     // -Z axis of the matrix
+Vector3 right = world.Right();      // +X axis
+Vector3 upDir = world.Up();         // +Y axis
+Vector3 pos   = world.Translation();
+```
+
+---
+
+## Quaternion
+
+Quaternions represent rotations without gimbal lock and support smooth interpolation.
+
+### Creating quaternions
+
+```cpp
+// From an axis and angle (angle in radians)
+Vector3 axis(0.f, 1.f, 0.f);  // rotate around Y
+float angle = XM_PIDIV2;      // 90 degrees
+Quaternion q1 = Quaternion::CreateFromAxisAngle(axis, angle);
+
+// From yaw (Y), pitch (X), roll (Z) Euler angles
+Quaternion q2 = Quaternion::CreateFromYawPitchRoll(
+    XM_PIDIV4,   // yaw   — rotation around Y
+    0.f,         // pitch — rotation around X
+    0.f          // roll  — rotation around Z
+);
+
+// From an existing rotation matrix
+Matrix rotMat = Matrix::CreateRotationX(XM_PIDIV4);
+Quaternion q3 = Quaternion::CreateFromRotationMatrix(rotMat);
+```
+
+### Combining and applying rotations
+
+```cpp
+// Concatenate two rotations (q1 then q2)
+Quaternion combined = Quaternion::Concatenate(q1, q2);
+
+// Apply quaternion rotation to a vector
+Vector3 v(0.f, 0.f, 1.f);
+Vector3 rotated = Vector3::Transform(v, q1);
+```
+
+### Smooth interpolation
+
+```cpp
+Quaternion start = Quaternion::Identity;
+Quaternion end   = Quaternion::CreateFromAxisAngle(Vector3::Up, XM_PI);
+float t          = 0.25f;  // 25% of the way
+
+// Spherical linear interpolation — constant angular velocity
+Quaternion q = Quaternion::Slerp(start, end, t);
+
+// Linear interpolation (faster but not constant angular velocity)
+Quaternion qLerp = Quaternion::Lerp(start, end, t);
+```
+
+### Converting back to Euler angles
+
+```cpp
+Vector3 euler = q1.ToEuler();
+// euler.x = pitch (rotation around X)
+// euler.y = yaw   (rotation around Y)
+// euler.z = roll  (rotation around Z)
+```
+
+---
+
+## Color
+
+`Color` stores RGBA as four `float` values in `[0, 1]`. It extends `XMFLOAT4` and is implicitly convertible to `XMVECTOR`.
+
+```cpp
+Color red(1.f, 0.f, 0.f);            // opaque red
+Color translucent(0.f, 0.f, 1.f, 0.5f); // 50% transparent blue
+
+float r = red.R();  // 1.0
+float g = red.G();  // 0.0
+float b = red.B();  // 0.0
+float a = red.A();  // 1.0
+
+Color blended = Color::Lerp(red, translucent, 0.5f);
+```
+
+---
+
+## Interoperability with DirectXMath
+
+Because every SimpleMath type extends its DirectXMath storage counterpart and provides `operator XMVECTOR()`, you can mix SimpleMath and raw DirectXMath freely:
+
+```cpp
+// SimpleMath → DirectXMath: implicit conversion
+XMVECTOR xmV = Vector3(1.f, 2.f, 3.f);
+XMMATRIX xmM = Matrix::CreateRotationY(XM_PIDIV4);
+
+// DirectXMath → SimpleMath: explicit construction
+XMFLOAT3 raw{ 1.f, 0.f, 0.f };
+Vector3 v(raw);
+
+// Pass SimpleMath types to DirectXMath intrinsics directly
+XMVECTOR normalized = XMVector3Normalize(Vector3(3.f, 4.f, 0.f));
+```
+
+<Tip>
+The `Matrix` struct's constructor accepting `CXMMATRIX` and its `operator XMMATRIX()` mean you can also pass `Matrix` to any DirectXMath function expecting an `XMMATRIX` without an explicit conversion.
+</Tip>
+
+<CardGroup cols={2}>
+  <Card title="GamePad input" icon="gamepad" href="/input/gamepad">
+    Read controller axes and use Vector3 to build movement vectors.
+  </Card>
+  <Card title="Keyboard and mouse input" icon="keyboard" href="/input/keyboard-mouse">
+    Convert mouse deltas into camera yaw and pitch with Quaternion::Slerp.
+  </Card>
+</CardGroup>

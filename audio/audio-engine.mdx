@@ -1,0 +1,199 @@
+---
+title: "AudioEngine: initializing the DirectXTK audio system"
+description: "AudioEngine wraps XAudio2 and X3DAudio. Learn how to create it, choose flags, handle critical errors, enumerate devices, and query runtime statistics."
+---
+
+`AudioEngine` is the root object of DirectXTK for Audio. It initializes XAudio2 and X3DAudio, manages a pool of XAudio2 source voices, and drives per-frame processing for all sound instances and wave banks. Every other audio object — `SoundEffect`, `WaveBank`, `SoundEffectInstance` — holds a pointer back to the engine that created it, so you must keep the `AudioEngine` alive for as long as any audio object exists.
+
+## Creating an engine
+
+```cpp
+#include "Audio.h"
+
+// Default: AudioCategory_GameEffects, system default device, no special flags
+auto audioEngine = std::make_unique<DirectX::AudioEngine>();
+
+// With flags
+auto audioEngine = std::make_unique<DirectX::AudioEngine>(
+    DirectX::AudioEngine_Debug | DirectX::AudioEngine_EnvironmentalReverb);
+
+// Targeting a specific device
+auto audioEngine = std::make_unique<DirectX::AudioEngine>(
+    DirectX::AudioEngine_Default,
+    nullptr,          // use default output format
+    deviceId.c_str()  // from GetRendererDetails()
+);
+```
+
+The constructor signature is:
+
+```cpp
+explicit AudioEngine(
+    AUDIO_ENGINE_FLAGS flags = AudioEngine_Default,
+    const WAVEFORMATEX* wfx = nullptr,
+    const wchar_t* deviceId = nullptr,
+    AUDIO_STREAM_CATEGORY category = AudioCategory_GameEffects);
+```
+
+The constructor throws `std::exception` if XAudio2 initialization fails and `AudioEngine_ThrowOnNoAudioHW` is set. Without that flag, the engine enters **silent mode** when no audio device is present — all calls succeed but produce no sound.
+
+## Engine flags (`AUDIO_ENGINE_FLAGS`)
+
+Combine flags with `|` to enable multiple features:
+
+| Flag | Value | Description |
+|---|---|---|
+| `AudioEngine_Default` | `0x0` | No special behavior |
+| `AudioEngine_EnvironmentalReverb` | `0x1` | Enable X3DAudio environmental reverb submix |
+| `AudioEngine_ReverbUseFilters` | `0x2` | Apply low-pass filters to the reverb path |
+| `AudioEngine_UseMasteringLimiter` | `0x4` | Apply a loudness limiter on the mastering voice |
+| `AudioEngine_DisableLFERedirect` | `0x8` | Disable automatic LFE (subwoofer) redirect |
+| `AudioEngine_DisableDopplerEffect` | `0x10` | Disable Doppler effect for 3D audio |
+| `AudioEngine_ZeroCenter3D` | `0x20` | Treat center speaker as silent for 3D panning |
+| `AudioEngine_Debug` | `0x10000` | Enable XAudio2 debug logging to the debugger |
+| `AudioEngine_ThrowOnNoAudioHW` | `0x20000` | Throw instead of entering silent mode when no device is found |
+| `AudioEngine_DisableVoiceReuse` | `0x40000` | Disable voice pooling; create a new voice for every instance |
+
+<Tip>
+Enable `AudioEngine_Debug` during development. XAudio2 will emit detailed diagnostic messages to the output window when running under a debugger, making it easier to catch voice starvation and format mismatches.
+</Tip>
+
+## The per-frame Update() call
+
+`AudioEngine::Update()` must be called exactly once per game frame. It retires completed one-shot voices back to the pool, pumps streaming `WaveBank` I/O, and checks for audio device changes.
+
+```cpp
+// Returns false when in silent mode (no audio device available)
+if (!audioEngine->Update())
+{
+    if (audioEngine->IsCriticalError())
+    {
+        // Attempt to recover with the default device
+        audioEngine->Reset();
+    }
+}
+```
+
+<Warning>
+Forgetting to call `Update()` will stall one-shot voice retirement, exhaust the voice pool, and prevent streaming wave banks from buffering audio. Call it every frame, even when the game is paused.
+</Warning>
+
+## Error handling and recovery
+
+The engine enters **silent mode** when the audio device is lost (for example, the user unplugs a headset) or when a critical XAudio2 error occurs.
+
+```cpp
+// Check state
+bool active   = audioEngine->IsAudioDevicePresent(); // false in silent mode
+bool critical = audioEngine->IsCriticalError();       // true on XAudio2 HRESULT failure
+
+// Attempt recovery (re-initializes XAudio2 with the default device)
+bool recovered = audioEngine->Reset();
+// Reset() returns false if still in silent mode (no device available).
+// One-shots are lost; all SoundEffectInstances are in STOPPED state after reset.
+```
+
+You can also target a specific device on reset:
+
+```cpp
+audioEngine->Reset(nullptr, newDeviceId.c_str());
+```
+
+## Suspend and resume
+
+Call `Suspend()` and `Resume()` to implement a global pause — for example, when the application loses focus:
+
+```cpp
+audioEngine->Suspend(); // Pauses all audio processing
+audioEngine->Resume();  // Resumes processing
+```
+
+## Master volume
+
+```cpp
+audioEngine->SetMasterVolume(0.5f); // 0.0 = silent, 1.0 = full (default)
+float vol = audioEngine->GetMasterVolume();
+```
+
+## Environmental reverb
+
+When `AudioEngine_EnvironmentalReverb` is active, set a preset or custom XAPO parameters:
+
+```cpp
+// Built-in preset
+audioEngine->SetReverb(DirectX::Reverb_Cave);
+audioEngine->SetReverb(DirectX::Reverb_Off); // Disable reverb
+
+// Custom XAUDIO2FX_REVERB_PARAMETERS
+XAUDIO2FX_REVERB_PARAMETERS native = {};
+// ... fill in fields ...
+audioEngine->SetReverb(&native);
+```
+
+Available `AUDIO_ENGINE_REVERB` presets include `Reverb_Off`, `Reverb_Default`, `Reverb_Generic`, `Reverb_Forest`, `Reverb_Cave`, `Reverb_Underwater`, `Reverb_ConcertHall`, and many more — see `Audio.h` for the complete list.
+
+## Device enumeration
+
+Use the static `GetRendererDetails()` method to list available audio output devices before constructing the engine:
+
+```cpp
+auto renderers = DirectX::AudioEngine::GetRendererDetails();
+for (auto& r : renderers)
+{
+    // r.deviceId   — device ID string to pass to the AudioEngine constructor
+    // r.description — human-readable name for display in a settings UI
+    wprintf(L"%ls: %ls\n", r.deviceId.c_str(), r.description.c_str());
+}
+```
+
+## Audio statistics
+
+`GetStatistics()` returns an `AudioStatistics` snapshot with the following fields:
+
+| Field | Type | Description |
+|---|---|---|
+| `playingOneShots` | `size_t` | One-shot sounds currently playing |
+| `playingInstances` | `size_t` | `SoundEffectInstance` objects currently playing |
+| `allocatedInstances` | `size_t` | Total `SoundEffectInstance` objects allocated |
+| `allocatedVoices` | `size_t` | Total XAudio2 source voices allocated |
+| `allocatedVoices3d` | `size_t` | Voices allocated for 3D audio |
+| `allocatedVoicesOneShot` | `size_t` | Voices allocated for one-shot playback |
+| `allocatedVoicesIdle` | `size_t` | One-shot voices allocated but not currently in use |
+| `audioBytes` | `size_t` | Wave data bytes held by `SoundEffect` and in-memory `WaveBank` objects |
+| `streamingBytes` | `size_t` | Streaming buffer bytes held by streaming `WaveBank` objects |
+
+```cpp
+DirectX::AudioStatistics stats = audioEngine->GetStatistics();
+wprintf(L"One-shots playing: %zu\n", stats.playingOneShots);
+wprintf(L"Voices allocated:  %zu\n", stats.allocatedVoices);
+wprintf(L"Audio memory:      %zu bytes\n", stats.audioBytes);
+```
+
+## Voice pool management
+
+The engine pools XAudio2 voices to reduce allocation overhead. You can tune the pool:
+
+```cpp
+// Default sample rate for pooled voices (default: 44100 Hz)
+audioEngine->SetDefaultSampleRate(48000);
+
+// Cap the number of one-shot and instance voices
+audioEngine->SetMaxVoicePool(
+    32,  // max one-shot voices; excess one-shots are silently dropped
+    16   // max instance voices; excess throws std::exception
+);
+
+// Release currently unused voices back to XAudio2
+audioEngine->TrimVoicePool();
+```
+
+## Output format queries
+
+```cpp
+WAVEFORMATEXTENSIBLE fmt  = audioEngine->GetOutputFormat();
+uint32_t             mask = audioEngine->GetChannelMask();
+int                  rate = audioEngine->GetOutputSampleRate();
+unsigned int         ch   = audioEngine->GetOutputChannels();
+```
+
+These reflect the format of the mastering voice — useful for configuring 3D audio parameters or selecting an appropriate encoding format for your wave banks.

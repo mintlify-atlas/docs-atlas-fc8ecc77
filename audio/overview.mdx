@@ -1,0 +1,118 @@
+---
+title: "DirectXTK for Audio: XAudio2-powered sound system"
+description: "DirectXTK for Audio wraps XAudio2 and X3DAudio to provide a simple C++ API for loading, playing, and spatializing sounds in DirectX 11 applications."
+---
+
+DirectXTK for Audio is the audio subsystem of the DirectX Tool Kit. It wraps XAudio2 and X3DAudio, exposing a straightforward C++ API for fire-and-forget one-shot playback, controllable sound instances, streaming audio, and full 3D spatial audio — all without requiring the legacy DirectX SDK. You include a single header, create an `AudioEngine`, and the library handles voice allocation, device enumeration, and per-frame processing for you.
+
+## Include the header
+
+All DirectXTK audio classes live in the `DirectX` namespace and are declared in a single header:
+
+```cpp
+#include "Audio.h"
+```
+
+Add the `Inc\` directory of the DirectXTK source tree (or the NuGet package's include path) to your project's include path. No additional headers are required.
+
+## Major classes
+
+<CardGroup cols={2}>
+  <Card title="AudioEngine" icon="gear" href="/audio/audio-engine">
+    The root object. Wraps XAudio2 and must be updated once per frame via `Update()`. Manages the voice pool, device selection, and global volume.
+  </Card>
+  <Card title="SoundEffect" icon="file-audio" href="/audio/sound-effects">
+    Loads a `.wav` file or in-memory audio data. Supports fire-and-forget `Play()` and controllable `SoundEffectInstance` objects.
+  </Card>
+  <Card title="SoundEffectInstance" icon="play" href="/audio/sound-effects">
+    A controllable playback instance created from a `SoundEffect` or `WaveBank`. Supports play, pause, stop, looping, volume, pitch, pan, and 3D audio.
+  </Card>
+  <Card title="SoundStreamInstance" icon="wave-square" href="/audio/sound-effects">
+    A streaming playback instance created from a streaming `WaveBank`. Identical interface to `SoundEffectInstance` but reads audio data from disk on demand.
+  </Card>
+  <Card title="WaveBank" icon="database" href="/audio/wave-bank">
+    Loads an XACT-style `.xwb` wave bank file. Supports both in-memory and streaming banks, with playback by index or by friendly name.
+  </Card>
+  <Card title="AudioEmitter / AudioListener" icon="satellite-dish" href="/audio/sound-effects">
+    X3DAudio helper structs with convenience methods for setting position, velocity, and orientation. Pass both to `Apply3D()` on any instance.
+  </Card>
+</CardGroup>
+
+`DynamicSoundEffectInstance` is also available for applications that generate PCM data at runtime and submit buffers manually.
+
+## Platform support
+
+DirectXTK for Audio automatically selects the correct XAudio2 version at compile time based on your target platform:
+
+| Platform | XAudio2 version | Notes |
+|---|---|---|
+| Windows 10 / 11 (`_WIN32_WINNT >= 0x0A00`) | XAudio 2.9 | Inbox; no redistributable needed |
+| Windows 8.1 (`_WIN32_WINNT >= 0x0603`) | XAudio 2.8 | Inbox on Windows 8.1 |
+| XAudio2Redist (`USING_XAUDIO2_REDIST`) | XAudio 2.9 | NuGet redistributable; works down to Windows 7 |
+| Xbox (GDK / `_GAMING_XBOX`) | XAudio 2.9 | Uses platform XAudio; XMA2 compressed audio supported |
+
+<Note>
+Define `USING_XAUDIO2_REDIST` before including `Audio.h` and link against the [Microsoft.XAudio2.Redist](https://www.nuget.org/packages/Microsoft.XAudio2.Redist) NuGet package to target Windows 7 and later with XAudio 2.9 features.
+</Note>
+
+## Minimal usage pattern
+
+<Steps>
+  <Step title="Initialize the audio engine">
+    Create an `AudioEngine` at startup. The constructor throws if no audio hardware is present and `AudioEngine_ThrowOnNoAudioHW` is set; otherwise the engine enters silent mode.
+
+    ```cpp
+    #include "Audio.h"
+
+    std::unique_ptr<DirectX::AudioEngine> audioEngine;
+
+    // In your initialization code:
+    audioEngine = std::make_unique<DirectX::AudioEngine>();
+    ```
+  </Step>
+  <Step title="Load a sound effect">
+    Construct a `SoundEffect` with a path to a `.wav` file. The file is loaded synchronously and decoded into memory.
+
+    ```cpp
+    auto explosion = std::make_unique<DirectX::SoundEffect>(
+        audioEngine.get(), L"explosion.wav");
+    ```
+  </Step>
+  <Step title="Play the sound">
+    Call `Play()` for a fire-and-forget one-shot, or call `CreateInstance()` for a controllable instance you can loop, pause, or move in 3D space.
+
+    ```cpp
+    // One-shot (fire and forget)
+    explosion->Play();
+
+    // Controllable instance
+    auto inst = explosion->CreateInstance();
+    inst->Play(true /* loop */);
+    ```
+  </Step>
+  <Step title="Call Update() every frame">
+    `AudioEngine::Update()` must be called once per game frame. It retires finished one-shots, pumps streaming buffers, and detects device changes.
+
+    ```cpp
+    // In your per-frame update:
+    if (!audioEngine->Update())
+    {
+        // Engine is in silent mode (no audio device)
+    }
+    ```
+  </Step>
+</Steps>
+
+## Learn more
+
+<CardGroup cols={2}>
+  <Card title="AudioEngine" icon="gear" href="/audio/audio-engine">
+    Engine creation flags, device enumeration, statistics, error handling, and the Update loop.
+  </Card>
+  <Card title="SoundEffect and instances" icon="play" href="/audio/sound-effects">
+    Loading sounds, creating instances, 3D audio with AudioEmitter and AudioListener, and streaming with SoundStreamInstance.
+  </Card>
+  <Card title="WaveBank" icon="database" href="/audio/wave-bank">
+    Batching audio assets into `.xwb` files, in-memory vs streaming banks, and building banks with xwbtool.
+  </Card>
+</CardGroup>

@@ -1,0 +1,224 @@
+---
+title: "Building DirectX Tool Kit for your platform"
+description: "How to add DirectXTK to your project via NuGet, vcpkg, or building from source with CMake or MSBuild, covering desktop, UWP, Xbox GDK, and ARM64 targets."
+---
+
+DirectXTK supports three integration methods — NuGet, vcpkg, and building from source — and five platform targets. Choose the method that best fits your project structure, then follow the platform-specific notes below.
+
+<Note>
+All build methods require Visual Studio 2022 or later (or clang for Windows v12+, or MinGW 12.2) and the Windows 10 May 2020 Update SDK (19041) or later. The legacy DirectX SDK is not required.
+</Note>
+
+## Integration methods
+
+<Tabs>
+  <Tab title="NuGet">
+    NuGet is the simplest option for Visual Studio projects targeting Win32 desktop or UWP. The packages include pre-built static libraries for x86, x64, and ARM64 in both Debug and Release configurations, with and without Spectre mitigations.
+
+    **Install via Package Manager UI**
+
+    1. In Visual Studio, open **Tools > NuGet Package Manager > Manage NuGet Packages for Solution**.
+    2. Set the source to `nuget.org`.
+    3. Search for and install the package matching your target:
+
+    | Package ID | Target |
+    |---|---|
+    | `directxtk_desktop_win10` | Win32 desktop, Windows 10/11, VS 2022 |
+    | `directxtk_uwp` | Universal Windows Platform (UWP) |
+
+    **Install via Package Manager Console**
+
+    ```bash
+    Install-Package directxtk_desktop_win10
+    ```
+
+    After installation, the `Inc\` directory is automatically added to your project's include path and the correct `.lib` is linked for each configuration. No additional `#pragma comment(lib, ...)` lines are needed.
+
+    <Note>
+    NuGet packages are available for desktop and UWP targets only. For Xbox GDK targets, build from source using the MSBuild solution files or CMake presets described below.
+    </Note>
+  </Tab>
+
+  <Tab title="vcpkg">
+    vcpkg works with any CMake or MSBuild project and supports cross-platform builds including MinGW.
+
+    **Install the port**
+
+    ```bash
+    vcpkg install directxtk
+    ```
+
+    For ARM64 targets:
+
+    ```bash
+    vcpkg install directxtk:arm64-windows
+    ```
+
+    **Integrate with Visual Studio (MSBuild)**
+
+    ```bash
+    vcpkg integrate install
+    ```
+
+    After integrating, all installed vcpkg packages are available to any MSBuild project on the machine without further configuration.
+
+    **Integrate with CMake**
+
+    Pass the vcpkg toolchain file to CMake, either via the command line or a CMake preset:
+
+    ```bash
+    cmake -B build -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+    ```
+
+    Then add to your `CMakeLists.txt`:
+
+    ```cmake
+    find_package(directxtk CONFIG REQUIRED)
+    target_link_libraries(MyApp PRIVATE Microsoft::DirectXTK)
+    ```
+
+    DirectXTK is also available via vcpkg for MinGW builds. Use the `x64-mingw-static` or `x86-mingw-static` triplets and enable the `XAudio2Redist` option, which is required when using MinGW since XAudio 2.8/2.9 are not available:
+
+    ```bash
+    vcpkg install directxtk:x64-mingw-static
+    ```
+  </Tab>
+
+  <Tab title="Build from source">
+    Building from source gives you full control over all CMake options, including audio backend selection, shared vs. static library, and platform-specific flags. It also allows you to reference DirectXTK as a CMake subdirectory or use the provided MSBuild solution files directly.
+
+    **Clone the repository**
+
+    ```bash
+    git clone https://github.com/microsoft/DirectXTK.git
+    ```
+
+    ### CMake
+
+    CMake 3.21 or later is required. DirectXTK ships a `CMakePresets.json` with ready-made configurations for every supported target.
+
+    **Using presets (recommended)**
+
+    ```bash
+    # List available presets
+    cmake --list-presets
+
+    # Configure and build for x64 desktop (Debug)
+    cmake --preset x64-Debug
+    cmake --build --preset x64-Debug
+
+    # Configure and build for x64 desktop (Release)
+    cmake --preset x64-Release
+    cmake --build --preset x64-Release
+    ```
+
+    Selected presets and their targets:
+
+    | Preset | Description |
+    |---|---|
+    | `x64-Debug` / `x64-Release` | MSVC, x64, Windows 8.1+ desktop |
+    | `x64-Debug-Win10` / `x64-Release-Win10` | MSVC, x64, Windows 10/11 desktop (XAudio 2.9, WGI) |
+    | `arm64-Debug` / `arm64-Release` | MSVC, ARM64, Windows 10/11 |
+    | `arm64ec-Debug` / `arm64ec-Release` | MSVC, ARM64EC, Windows 10/11 |
+    | `x64-Debug-UWP` / `x64-Release-UWP` | MSVC, x64, UWP |
+    | `arm64-Debug-UWP` / `arm64-Release-UWP` | MSVC, ARM64, UWP |
+    | `x64-Debug-GDK` / `x64-Release-GDK` | MSVC, x64, Microsoft GDK (GameInput) |
+    | `x64-Debug-Durango` / `x64-Release-Durango` | MSVC, x64, legacy Xbox One XDK |
+    | `x64-Debug-Clang` / `x64-Release-Clang` | clang-cl, x64, Windows 8.1+ |
+    | `x64-Debug-MinGW` / `x64-Release-MinGW` | MinGW-w64 (g++), x64 |
+
+    **Configuring without presets**
+
+    ```bash
+    cmake -B out/build -S . -DCMAKE_BUILD_TYPE=Debug
+    cmake --build out/build
+    ```
+
+    **Key CMake options**
+
+    | Option | Default | Description |
+    |---|---|---|
+    | `BUILD_SHARED_LIBS` | `OFF` | Build as a DLL instead of a static library |
+    | `BUILD_XAUDIO_WIN8` | `ON` | Use XAudio 2.8 (Windows 8.1 compatible) |
+    | `BUILD_XAUDIO_WIN10` | `OFF` | Use XAudio 2.9 (Windows 10/11) |
+    | `BUILD_XAUDIO_REDIST` | `OFF` | Use XAudio2Redist NuGet package |
+    | `BUILD_GAMEINPUT` | `OFF` | Use GameInput for GamePad/Keyboard/Mouse |
+    | `BUILD_WGI` | `OFF` | Use Windows.Gaming.Input for GamePad |
+    | `BUILD_XINPUT` | `OFF` | Use XInput for GamePad (auto-set for desktop) |
+    | `BUILD_TOOLS` | `ON` | Build the XWBTool command-line tool |
+    | `ENABLE_SPECTRE_MITIGATION` | `OFF` | Compile with `/Qspectre` (MSVC only) |
+
+    **Adding DirectXTK as a subdirectory**
+
+    ```cmake
+    cmake_minimum_required(VERSION 3.21)
+    project(MyGame)
+
+    add_subdirectory(DirectXTK)
+
+    add_executable(MyGame main.cpp)
+    target_link_libraries(MyGame PRIVATE DirectXTK)
+    ```
+
+    ### MSBuild solution files
+
+    The repository includes pre-configured Visual Studio solution files for each platform. Open the appropriate `.sln` file in Visual Studio 2022 and build the configuration you need.
+
+    | Solution file | Platform |
+    |---|---|
+    | `DirectXTK_Desktop_2022.sln` | Win32 desktop (XAudio 2.8, XInput) |
+    | `DirectXTK_Desktop_2022_Win10.sln` | Win32 desktop (XAudio 2.9, WGI) |
+    | `DirectXTK_Windows10_2022.sln` | Universal Windows Platform (UWP) |
+    | `DirectXTK_GDK_2022.sln` | Xbox Series X|S via Microsoft GDK |
+    | `DirectXTK_GDKW_2022.sln` | Xbox desktop via Microsoft GDK (GDKW) |
+
+    Each solution includes x86, x64, and ARM64 platform configurations. Building ARM64 requires the ARM64 toolset installed in Visual Studio (**Visual Studio Installer > Modify > Individual components > MSVC v143 - VS 2022 C++ ARM64 build tools**).
+  </Tab>
+</Tabs>
+
+## Platform notes
+
+### Win32 desktop
+
+The desktop target supports Windows 8.1 or later. The default CMake configuration (`x64-Debug`, `x64-Release`) and the `DirectXTK_Desktop_2022.sln` solution use XAudio 2.8, which is compatible with Windows 8.1 and later. Use the `Win10` presets or `DirectXTK_Desktop_2022_Win10.sln` if you target Windows 10 or later and want XAudio 2.9 or Windows.Gaming.Input.
+
+### Universal Windows Platform (UWP)
+
+UWP builds use XAudio 2.9 and Windows.Gaming.Input. Use the `x64-Debug-UWP` and related CMake presets, or open `DirectXTK_Windows10_2022.sln`. UWP supports x86, x64, and ARM64. ARM32 support was retired as of the September 2023 release.
+
+### Xbox GDK
+
+The Xbox GDK target uses GameInput for controller input and XAudio 2.9. Use the `x64-Debug-GDK` / `x64-Release-GDK` CMake presets, or open `DirectXTK_GDK_2022.sln` or `DirectXTK_GDKW_2022.sln`. These require the Microsoft GDK to be installed. If CMake cannot find `GameInput.h`, confirm you are running from a GDK developer command prompt.
+
+### Legacy Xbox One XDK
+
+Xbox One DirectX 11 support uses the legacy Xbox One XDK. Use the `x64-Debug-Durango` / `x64-Release-Durango` CMake presets from an Xbox One XDK Developer Command Prompt with CMake 3.21+ in the path.
+
+### ARM64 platform
+
+ARM64 is supported for desktop, UWP, and GDK projects. To build for ARM64 with clang/LLVM, the Windows 11 SDK (22000) or later is required. ARM64EC is also supported via the `arm64ec-Debug` / `arm64ec-Release` CMake presets.
+
+## Compiler support
+
+| Compiler | Notes |
+|---|---|
+| MSVC (VS 2022, VS 2026) | Full support, all platforms |
+| clang-cl v12+ | Full support; use `-Clang` CMake presets |
+| MinGW 12.2 (g++) | Supported; requires XAudio2Redist and vcpkg |
+| Intel Classic (icl) | Supported via `x64-Debug-ICC` / `x64-Release-ICC` presets |
+| Intel oneAPI (icx) | Supported via `x64-Debug-ICX` / `x64-Release-ICX` presets |
+
+<Warning>
+The `CompileShaders.cmd` script that compiles HLSL shaders must have Windows-style (CRLF) line endings. If it is converted to Unix-style (LF) line endings — for example by a git checkout setting — shader compilation will fail silently.
+</Warning>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Include headers, create CommonStates and SpriteBatch, and write your first render loop.
+  </Card>
+  <Card title="Introduction" icon="book-open" href="/introduction">
+    Overview of all DirectXTK modules, supported platforms, and namespace conventions.
+  </Card>
+</CardGroup>

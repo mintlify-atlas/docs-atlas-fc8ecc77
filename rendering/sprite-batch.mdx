@@ -1,0 +1,181 @@
+---
+title: "SpriteBatch: efficient 2D sprite rendering in DirectXTK"
+description: "Learn how to use SpriteBatch to draw textured quads and UI elements in batches, with full control over sort mode, blending, and per-sprite transforms."
+---
+
+`SpriteBatch` collects 2D textured-quad draw calls and submits them in a single, sorted GPU batch. It handles vertex buffer management, shader setup, and state management internally. All you supply is a texture, a position, and optional per-sprite transforms.
+
+`SpriteBatch` lives in `namespace DirectX::DX11` and is declared in `SpriteBatch.h`.
+
+## SpriteSortMode
+
+The sort mode controls how sprites are ordered before submission.
+
+| Enumerator | Behaviour |
+|---|---|
+| `SpriteSortMode_Deferred` | Sprites accumulate in CPU memory; the batch flushes on `End()` (default). |
+| `SpriteSortMode_Immediate` | Each draw call flushes immediately; no CPU buffering. |
+| `SpriteSortMode_Texture` | Sprites are sorted by texture pointer to minimise texture-bind changes. |
+| `SpriteSortMode_BackToFront` | Sorted by descending `layerDepth` — painter's algorithm. |
+| `SpriteSortMode_FrontToBack` | Sorted by ascending `layerDepth` — good for alpha-test geometry. |
+
+## SpriteEffects
+
+Flip a sprite horizontally, vertically, or both.
+
+```cpp
+enum SpriteEffects : uint32_t
+{
+    SpriteEffects_None             = 0,
+    SpriteEffects_FlipHorizontally = 1,
+    SpriteEffects_FlipVertically   = 2,
+    SpriteEffects_FlipBoth         = SpriteEffects_FlipHorizontally
+                                   | SpriteEffects_FlipVertically,
+};
+```
+
+## Creating a SpriteBatch
+
+`SpriteBatch` takes an `ID3D11DeviceContext*` at construction. The context must remain valid for the lifetime of the object.
+
+```cpp
+auto spriteBatch = std::make_unique<DirectX::SpriteBatch>(deviceContext);
+```
+
+## Begin, Draw, and End
+
+Wrap all draw calls for a frame between `Begin()` and `End()`.
+
+### Begin signature
+
+```cpp
+void XM_CALLCONV Begin(
+    SpriteSortMode sortMode             = SpriteSortMode_Deferred,
+    ID3D11BlendState*        blendState        = nullptr,  // null → premultiplied alpha
+    ID3D11SamplerState*      samplerState      = nullptr,  // null → linear wrap
+    ID3D11DepthStencilState* depthStencilState = nullptr,  // null → no depth read/write
+    ID3D11RasterizerState*   rasterizerState   = nullptr,  // null → cull none
+    std::function<void()>    setCustomShaders  = nullptr,  // optional shader override callback
+    FXMMATRIX                transformMatrix   = MatrixIdentity);
+```
+
+### Draw overloads
+
+All overloads share the same conceptual parameters; they differ only in how you supply position, origin, and scale.
+
+**Simplest form — position only:**
+
+```cpp
+spriteBatch->Draw(texture, XMFLOAT2(100.f, 200.f));
+```
+
+**Full XMFLOAT2 overload:**
+
+```cpp
+RECT sourceRect = { 0, 0, 64, 64 };  // nullptr = use whole texture
+
+spriteBatch->Draw(
+    texture,                     // ID3D11ShaderResourceView*
+    XMFLOAT2(100.f, 200.f),      // screen-space position
+    &sourceRect,                 // source rectangle (or nullptr)
+    DirectX::Colors::White,      // tint colour (FXMVECTOR)
+    0.f,                         // rotation in radians
+    XMFLOAT2(32.f, 32.f),        // origin (pivot point)
+    1.f,                         // uniform scale (or XMFLOAT2 for non-uniform)
+    SpriteEffects_None,          // flip flags
+    0.f);                        // layerDepth [0,1]
+```
+
+**Destination RECT overload** — stretches the sprite to fill the rectangle:
+
+```cpp
+RECT dest = { 50, 50, 250, 150 };
+spriteBatch->Draw(texture, dest, DirectX::Colors::White);
+```
+
+**XMVECTOR position overload** — positions via the first two components of a vector:
+
+```cpp
+spriteBatch->Draw(texture, DirectX::XMVectorSet(100.f, 200.f, 0.f, 0.f));
+```
+
+### End
+
+```cpp
+spriteBatch->End();
+```
+
+`End()` sorts and flushes all pending sprites. No draw calls occur before this unless you used `SpriteSortMode_Immediate`.
+
+## Complete example
+
+<Steps>
+  <Step title="Create SpriteBatch once">
+    ```cpp
+    auto spriteBatch = std::make_unique<DirectX::SpriteBatch>(deviceContext);
+    ```
+  </Step>
+  <Step title="Load a texture">
+    ```cpp
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> playerSRV;
+    DirectX::CreateWICTextureFromFile(device, L"player.png", nullptr,
+                                      playerSRV.GetAddressOf());
+    ```
+  </Step>
+  <Step title="Draw each frame">
+    ```cpp
+    spriteBatch->Begin(DirectX::SpriteSortMode_Deferred);
+
+    // Draw a sprite at screen position (100, 200), tinted red
+    spriteBatch->Draw(playerSRV.Get(),
+                      DirectX::XMFLOAT2(100.f, 200.f),
+                      nullptr,
+                      DirectX::Colors::Red);
+
+    // Draw a flipped sprite
+    spriteBatch->Draw(playerSRV.Get(),
+                      DirectX::XMFLOAT2(300.f, 200.f),
+                      nullptr,
+                      DirectX::Colors::White,
+                      0.f,                         // no rotation
+                      DirectX::XMFLOAT2(0.f, 0.f),
+                      1.f,
+                      DirectX::SpriteEffects_FlipHorizontally);
+
+    spriteBatch->End();
+    ```
+  </Step>
+</Steps>
+
+## Viewport and rotation
+
+You can set a custom viewport or display rotation to handle multi-monitor and mobile display orientations:
+
+```cpp
+D3D11_VIEWPORT vp = {};
+vp.Width  = 1920.f;
+vp.Height = 1080.f;
+vp.MaxDepth = 1.f;
+spriteBatch->SetViewport(vp);
+
+spriteBatch->SetRotation(DXGI_MODE_ROTATION_ROTATE90);
+```
+
+<Warning>
+You must not nest `Begin`/`End` calls. Calling `Begin` again before `End` throws an exception in debug builds.
+</Warning>
+
+<Tip>
+Pair `SpriteBatch` with `SpriteFont` to draw text using the same batch. See the [SpriteFont](/rendering/sprite-font) page for a combined example.
+</Tip>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="SpriteFont" href="/rendering/sprite-font">
+    Draw bitmap text using the same SpriteBatch instance.
+  </Card>
+  <Card title="Effects" href="/rendering/effects">
+    Supply a custom shader to SpriteBatch via the setCustomShaders callback.
+  </Card>
+</CardGroup>

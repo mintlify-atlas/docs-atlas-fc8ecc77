@@ -1,0 +1,217 @@
+---
+title: "GamePad input: XInput and GameInput in DirectXTK"
+description: "Use GamePad to read controller state, check buttons, read thumbsticks and triggers, set vibration, and detect input edges across XInput, WGI, and GameInput."
+---
+
+The `GamePad` class in DirectXTK provides a unified API for reading gamepad input across three platform backends: **XInput** (classic Win32 desktop), **Windows.Gaming.Input** (UWP/WinRT), and **GameInput** (GDK for Xbox and Gaming Desktop). The backend is selected automatically at compile time based on the target platform, so you write the same game code everywhere.
+
+## Backends
+
+<CardGroup cols={3}>
+  <Card title="XInput" icon="gamepad">
+    Used on classic Win32 desktop targets. Supports up to `MAX_PLAYER_COUNT = 4` controllers. Links against `xinput.lib` automatically.
+  </Card>
+  <Card title="Windows.Gaming.Input" icon="window">
+    Used on UWP (`_WIN32_WINNT >= 0x0A00`) targets. Supports up to `MAX_PLAYER_COUNT = 8` controllers. Requires `runtimeobject.lib`.
+  </Card>
+  <Card title="GameInput" icon="xbox">
+    Used on GDK (Gaming Desktop and Xbox) targets. Supports up to `MAX_PLAYER_COUNT = 8` controllers. Also exposes `c_MergedInput` for combined input from all devices.
+  </Card>
+</CardGroup>
+
+## Reading controller state
+
+`GamePad` is a singleton. Call `GamePad::Get()` to retrieve the instance, then call `GetState(player)` with a zero-based player index each frame.
+
+```cpp
+#include "GamePad.h"
+
+using namespace DirectX;
+
+// In your update loop:
+auto& gamePad = GamePad::Get();
+auto state = gamePad.GetState(0); // player 0
+
+if (state.IsConnected())
+{
+    // Process input...
+}
+```
+
+Pass `GamePad::c_MostRecent` (`-1`) instead of a player index to read from the most recently active controller, regardless of its slot.
+
+<Note>
+`MAX_PLAYER_COUNT` is `4` on XInput targets and `8` on Windows.Gaming.Input and GameInput targets. Always check `IsConnected()` before reading input — polling a disconnected slot is safe but returns zeroed state.
+</Note>
+
+## The State struct
+
+`GamePad::State` contains four sub-structs and a connection flag:
+
+| Field | Type | Description |
+|---|---|---|
+| `connected` | `bool` | Whether a controller is plugged into this slot |
+| `packet` | `uint64_t` | Monotonically increasing value; changes when any input changes |
+| `buttons` | `Buttons` | Digital face and shoulder buttons |
+| `dpad` | `DPad` | Directional pad up/down/left/right |
+| `thumbSticks` | `ThumbSticks` | Analog stick axes, normalized to `[-1, 1]` |
+| `triggers` | `Triggers` | Analog triggers, normalized to `[0, 1]` |
+
+### Buttons
+
+`state.buttons` exposes `bool` fields for each button:
+
+```cpp
+bool aPressed       = state.buttons.a;
+bool bPressed       = state.buttons.b;
+bool xPressed       = state.buttons.x;
+bool yPressed       = state.buttons.y;
+bool lShoulder      = state.buttons.leftShoulder;
+bool rShoulder      = state.buttons.rightShoulder;
+bool lStickClick    = state.buttons.leftStick;
+bool rStickClick    = state.buttons.rightStick;
+bool startOrMenu    = state.buttons.start; // also accessible as state.buttons.menu
+bool backOrView     = state.buttons.back;  // also accessible as state.buttons.view
+```
+
+`State` also provides named helper methods for each button:
+
+```cpp
+if (state.IsAPressed())        { /* A is held */ }
+if (state.IsBPressed())        { /* B is held */ }
+if (state.IsXPressed())        { /* X is held */ }
+if (state.IsYPressed())        { /* Y is held */ }
+if (state.IsStartPressed())    { /* Start/Menu is held */ }
+if (state.IsBackPressed())     { /* Back/View is held */ }
+if (state.IsLeftShoulderPressed())  { /* LB held */ }
+if (state.IsRightShoulderPressed()) { /* RB held */ }
+```
+
+### Thumbsticks and triggers
+
+```cpp
+float leftX  = state.thumbSticks.leftX;   // [-1, 1], left stick horizontal
+float leftY  = state.thumbSticks.leftY;   // [-1, 1], left stick vertical
+float rightX = state.thumbSticks.rightX;  // [-1, 1], right stick horizontal
+float rightY = state.thumbSticks.rightY;  // [-1, 1], right stick vertical
+
+float lt = state.triggers.left;   // [0, 1], left trigger
+float rt = state.triggers.right;  // [0, 1], right trigger
+```
+
+Dead zones are applied automatically. Pass a `DeadZone` value as the second argument to `GetState()` to choose the strategy:
+
+| Value | Behavior |
+|---|---|
+| `DEAD_ZONE_INDEPENDENT_AXES` | Default. Applies a linear dead zone independently to each axis. |
+| `DEAD_ZONE_CIRCULAR` | Treats both axes as a 2D vector and applies a circular dead zone. |
+| `DEAD_ZONE_NONE` | No dead zone. Returns raw (scaled) values. |
+
+```cpp
+auto state = gamePad.GetState(0, GamePad::DEAD_ZONE_CIRCULAR);
+```
+
+`State` also exposes directional helpers for thumbstick threshold checks (threshold is `±0.5`):
+
+```cpp
+if (state.IsLeftThumbStickUp())    { /* left Y > 0.5 */ }
+if (state.IsLeftThumbStickDown())  { /* left Y < -0.5 */ }
+if (state.IsLeftTriggerPressed())  { /* left trigger > 0.5 */ }
+if (state.IsRightTriggerPressed()) { /* right trigger > 0.5 */ }
+```
+
+## Vibration
+
+Call `SetVibration()` to drive the controller's rumble motors. All values are in the `[0, 1]` range.
+
+```cpp
+// Set left and right motors to 50% intensity
+gamePad.SetVibration(0, 0.5f, 0.5f);
+
+// On GameInput/GDK targets, you can also drive the trigger impulse motors
+gamePad.SetVibration(0, 0.5f, 0.5f, 0.3f, 0.3f);
+//                   ^player ^left ^right ^leftTrigger ^rightTrigger
+```
+
+<Tip>
+Stop vibration by calling `SetVibration(player, 0.f, 0.f)` when a controller disconnects or when gameplay pauses. The library does not stop motors automatically.
+</Tip>
+
+## Edge detection with ButtonStateTracker
+
+Reading `state.IsAPressed()` tells you whether A is currently held. For one-shot events — detecting the exact frame a button was first pressed or released — use `ButtonStateTracker`.
+
+`ButtonStateTracker::ButtonState` has four values:
+
+| Value | Meaning |
+|---|---|
+| `UP` | Button is not held and was not held last frame |
+| `HELD` | Button is held and was also held last frame |
+| `PRESSED` | Button was just pressed this frame (transition `UP → HELD`) |
+| `RELEASED` | Button was just released this frame (transition `HELD → UP`) |
+
+<Steps>
+  <Step title="Declare the tracker">
+    Create one `ButtonStateTracker` per player, outside your update loop.
+
+    ```cpp
+    GamePad::ButtonStateTracker tracker;
+    ```
+  </Step>
+  <Step title="Update each frame">
+    Call `tracker.Update(state)` after you retrieve the controller state.
+
+    ```cpp
+    auto state = GamePad::Get().GetState(0);
+    tracker.Update(state);
+    ```
+  </Step>
+  <Step title="Check transitions">
+    Compare tracker fields against `ButtonStateTracker::PRESSED` or `ButtonStateTracker::RELEASED`.
+
+    ```cpp
+    if (tracker.a == GamePad::ButtonStateTracker::PRESSED)
+    {
+        // A was pressed this frame — fire once
+        Jump();
+    }
+
+    if (tracker.b == GamePad::ButtonStateTracker::RELEASED)
+    {
+        // B was released this frame
+        EndCharge();
+    }
+    ```
+  </Step>
+  <Step title="Reset on disconnect">
+    Call `tracker.Reset()` when the controller disconnects to avoid stale HELD states.
+
+    ```cpp
+    if (!state.IsConnected())
+        tracker.Reset();
+    ```
+  </Step>
+</Steps>
+
+`ButtonStateTracker` tracks the same set of inputs as `State`: all face buttons, shoulder buttons, D-pad, thumbstick clicks, thumbstick directional thresholds, and triggers.
+
+## Suspend and resume
+
+On platforms that support suspend/resume (Xbox, UWP), call the corresponding methods to release and re-acquire the GameInput/WGI objects:
+
+```cpp
+// In your suspend handler:
+GamePad::Get().Suspend();
+
+// In your resume handler:
+GamePad::Get().Resume();
+```
+
+<CardGroup cols={2}>
+  <Card title="Keyboard and mouse input" icon="keyboard" href="/input/keyboard-mouse">
+    Read keyboard key state and track mouse position, buttons, and scroll wheel.
+  </Card>
+  <Card title="SimpleMath" icon="calculator" href="/math/simple-math">
+    Use Vector3, Matrix, and Quaternion to process input-driven movement and rotation.
+  </Card>
+</CardGroup>

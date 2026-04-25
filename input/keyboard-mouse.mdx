@@ -1,0 +1,277 @@
+---
+title: "Keyboard and mouse input tracking in DirectXTK"
+description: "Use the Keyboard and Mouse classes to poll key state, track button edges, switch between absolute and relative mouse modes, and handle scroll wheel input."
+---
+
+DirectXTK provides two dedicated input classes — `Keyboard` and `Mouse` — that give you a clean, polling-based API for desktop and UWP input. Both classes are singletons and are safe to call every frame.
+
+<CardGroup cols={2}>
+  <Card title="Keyboard" icon="keyboard">
+    Reads the state of every key as a bitfield. Supports polling and edge-triggered detection through `KeyboardStateTracker`.
+  </Card>
+  <Card title="Mouse" icon="computer-mouse">
+    Reads cursor position, button state, and scroll wheel. Supports both absolute (screen coordinates) and relative (delta) modes.
+  </Card>
+</CardGroup>
+
+## Keyboard
+
+### Getting key state
+
+Call `Keyboard::Get().GetState()` each frame to receive a `Keyboard::State` snapshot. `State` is a packed bitfield — one bit per virtual key — so you can check any key with `IsKeyDown()` or by reading the named boolean field directly.
+
+```cpp
+#include "Keyboard.h"
+
+using namespace DirectX;
+
+auto& kb = Keyboard::Get();
+auto state = kb.GetState();
+
+// Using the named boolean fields:
+if (state.W)         { MoveForward(); }
+if (state.Space)     { Jump(); }
+if (state.LeftShift) { Sprint(); }
+if (state.Escape)    { OpenPauseMenu(); }
+
+// Using IsKeyDown() with the Keys enum:
+if (state.IsKeyDown(Keyboard::Keys::F1))
+{
+    ToggleDebugOverlay();
+}
+```
+
+`IsKeyUp()` is the complement of `IsKeyDown()` — it returns `true` when the key is not pressed.
+
+### The Keys enum
+
+`Keyboard::Keys` maps every virtual key to a named constant. A selection of commonly used keys:
+
+<Tabs>
+  <Tab title="Letters and digits">
+    ```cpp
+    Keyboard::A  through  Keyboard::Z     // 0x41–0x5A
+    Keyboard::D0 through  Keyboard::D9    // top-row digits 0x30–0x39
+    ```
+  </Tab>
+  <Tab title="Navigation">
+    ```cpp
+    Keyboard::Up, Keyboard::Down, Keyboard::Left, Keyboard::Right
+    Keyboard::Home, Keyboard::End, Keyboard::PageUp, Keyboard::PageDown
+    Keyboard::Insert, Keyboard::Delete
+    ```
+  </Tab>
+  <Tab title="Function keys">
+    ```cpp
+    Keyboard::F1 through Keyboard::F24    // 0x70–0x87
+    ```
+  </Tab>
+  <Tab title="Modifiers and control">
+    ```cpp
+    Keyboard::LeftShift,   Keyboard::RightShift
+    Keyboard::LeftControl, Keyboard::RightControl
+    Keyboard::LeftAlt,     Keyboard::RightAlt
+    Keyboard::Space, Keyboard::Enter, Keyboard::Escape, Keyboard::Tab
+    Keyboard::Back  // Backspace
+    ```
+  </Tab>
+  <Tab title="Numpad">
+    ```cpp
+    Keyboard::NumPad0 through Keyboard::NumPad9
+    Keyboard::Add, Keyboard::Subtract, Keyboard::Multiply, Keyboard::Divide
+    Keyboard::Decimal
+    ```
+  </Tab>
+</Tabs>
+
+### Win32 message integration
+
+On Win32 desktop targets, forward `WM_KEYDOWN`, `WM_KEYUP`, `WM_SYSKEYDOWN`, and `WM_SYSKEYUP` messages to `Keyboard::ProcessMessage()` from your window procedure:
+
+```cpp
+// In your WndProc:
+case WM_KEYDOWN:
+case WM_KEYUP:
+case WM_SYSKEYDOWN:
+case WM_SYSKEYUP:
+    DirectX::Keyboard::ProcessMessage(message, wParam, lParam);
+    break;
+```
+
+On CoreWindow (UWP) targets, call `SetWindow()` with the `CoreWindow` handle during initialization instead.
+
+### Edge detection with KeyboardStateTracker
+
+`Keyboard::State::IsKeyDown()` tells you whether a key is currently held. To detect the exact frame a key transitions from up to down (or down to up), use `KeyboardStateTracker`.
+
+```cpp
+Keyboard::KeyboardStateTracker tracker;
+
+// Each frame:
+auto state = Keyboard::Get().GetState();
+tracker.Update(state);
+
+if (tracker.IsKeyPressed(Keyboard::Keys::R))
+{
+    // R was just pressed this frame — fire once
+    ReloadWeapon();
+}
+
+if (tracker.IsKeyReleased(Keyboard::Keys::LeftControl))
+{
+    // Ctrl was released this frame
+    EndCrouch();
+}
+```
+
+`KeyboardStateTracker` exposes two `State` members — `pressed` and `released` — that contain the set of keys that transitioned this frame. `IsKeyPressed(key)` and `IsKeyReleased(key)` are convenience wrappers around `pressed.IsKeyDown(key)` and `released.IsKeyDown(key)`.
+
+Call `tracker.Reset()` when you lose focus to clear stale state.
+
+---
+
+## Mouse
+
+### Setup
+
+On Win32 desktop targets, call `Mouse::SetWindow(hwnd)` during initialization to bind the mouse to your window. Without this call, relative mode cannot confine the cursor correctly.
+
+```cpp
+// During window creation:
+DirectX::Mouse::Get().SetWindow(hWnd);
+```
+
+On CoreWindow (UWP) targets, pass the `CoreWindow` pointer or `winrt::Windows::UI::Core::CoreWindow` handle to `SetWindow()` instead.
+
+### Reading mouse state
+
+```cpp
+#include "Mouse.h"
+
+using namespace DirectX;
+
+auto& mouse = Mouse::Get();
+auto state = mouse.GetState();
+
+// Position (in MODE_ABSOLUTE) or delta (in MODE_RELATIVE)
+int x = state.x;
+int y = state.y;
+
+// Buttons
+bool lmb = state.leftButton;
+bool rmb = state.rightButton;
+bool mmb = state.middleButton;
+bool x1  = state.xButton1;   // extra mouse button 1
+bool x2  = state.xButton2;   // extra mouse button 2
+
+// Scroll wheel (accumulated value, resets when you call ResetScrollWheelValue())
+int scroll = state.scrollWheelValue;
+```
+
+`state.positionMode` reflects the current mode (`MODE_ABSOLUTE` or `MODE_RELATIVE`).
+
+### Absolute vs. relative mode
+
+<Tabs>
+  <Tab title="Absolute (default)">
+    `state.x` and `state.y` contain the cursor's position in screen (client) coordinates. Use this for UI and menus.
+
+    ```cpp
+    mouse.SetMode(Mouse::MODE_ABSOLUTE);
+    auto state = mouse.GetState();
+    // state.x, state.y = cursor screen position
+    ```
+  </Tab>
+  <Tab title="Relative">
+    `state.x` and `state.y` contain the delta movement since the last `EndOfInputFrame()` call. The cursor is hidden and confined to the window. Use this for camera look controls.
+
+    ```cpp
+    mouse.SetMode(Mouse::MODE_RELATIVE);
+    auto state = mouse.GetState();
+    // state.x, state.y = pixels moved this frame
+    float yaw   = state.x * sensitivity;
+    float pitch = state.y * sensitivity;
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+Call `Mouse::EndOfInputFrame()` at the end of each update tick when using `MODE_RELATIVE`. This resets the accumulated delta so the next frame starts from zero. Without it, mouse deltas accumulate across frames and the camera will appear to drift.
+
+```cpp
+// At the end of your update function:
+Mouse::Get().EndOfInputFrame();
+```
+
+`EndOfInputFrame()` was added in February 2023.
+</Note>
+
+### Win32 message integration
+
+Forward these messages to `Mouse::ProcessMessage()` from your window procedure:
+
+```cpp
+case WM_MOUSEMOVE:
+case WM_LBUTTONDOWN: case WM_LBUTTONUP:
+case WM_RBUTTONDOWN: case WM_RBUTTONUP:
+case WM_MBUTTONDOWN: case WM_MBUTTONUP:
+case WM_MOUSEWHEEL:
+case WM_XBUTTONDOWN: case WM_XBUTTONUP:
+case WM_MOUSEHOVER:
+    DirectX::Mouse::ProcessMessage(message, wParam, lParam);
+    break;
+```
+
+### Scroll wheel
+
+`state.scrollWheelValue` is an accumulator — it increases or decreases as the user scrolls. Reset it explicitly when you've consumed the value:
+
+```cpp
+int scroll = mouse.GetState().scrollWheelValue;
+if (scroll != 0)
+{
+    ZoomCamera(scroll);
+    mouse.ResetScrollWheelValue();
+}
+```
+
+### Cursor visibility
+
+```cpp
+mouse.SetVisible(false); // hide cursor (e.g. during gameplay)
+mouse.SetVisible(true);  // show cursor (e.g. in menus)
+bool visible = mouse.IsVisible();
+```
+
+### Edge detection with MouseStateTracker
+
+`Mouse::ButtonStateTracker` works the same way as the gamepad tracker, giving you `PRESSED`, `RELEASED`, `HELD`, and `UP` states per button:
+
+```cpp
+Mouse::ButtonStateTracker mouseTracker;
+
+// Each frame:
+auto state = Mouse::Get().GetState();
+mouseTracker.Update(state);
+
+if (mouseTracker.leftButton == Mouse::ButtonStateTracker::PRESSED)
+{
+    // Left mouse button just clicked
+    SelectTarget();
+}
+
+if (mouseTracker.rightButton == Mouse::ButtonStateTracker::RELEASED)
+{
+    // Right mouse button released
+    EndAim();
+}
+```
+
+<CardGroup cols={2}>
+  <Card title="GamePad input" icon="gamepad" href="/input/gamepad">
+    Read controller buttons, thumbsticks, and triggers, and set vibration.
+  </Card>
+  <Card title="SimpleMath" icon="calculator" href="/math/simple-math">
+    Use Vector3 and Matrix to convert mouse deltas into camera rotations.
+  </Card>
+</CardGroup>

@@ -1,0 +1,73 @@
+---
+title: "DirectX Tool Kit: What it is and why to use it"
+description: "DirectXTK is Microsoft's open-source C++ helper library for Direct3D 11, covering rendering, audio, input, math, and utilities without the legacy DirectX SDK."
+---
+
+DirectX Tool Kit (DirectXTK) is a collection of helper classes for writing Direct3D 11 C++ code. Rather than wrapping the API in a framework, it provides focused, composable helpers that sit on top of Direct3D 11 directly — solving the repetitive parts of GPU programming without hiding what is happening underneath. You can pick up individual modules as you need them without adopting a rigid engine architecture.
+
+## What DirectXTK includes
+
+DirectXTK is organized into five functional areas. Each module is independently usable: you can add only `SpriteBatch.h` for 2D rendering, or pull in `Audio.h` for XAudio2 without touching anything else.
+
+<CardGroup cols={2}>
+  <Card title="Rendering" icon="cube" href="/rendering/effects">
+    Built-in shaders (`BasicEffect`, `PBREffect`, `NormalMapEffect`, `SkinnedEffect`, and more), `SpriteBatch` for 2D, `SpriteFont` for text, `GeometricPrimitive` for shapes, `Model` for mesh files, and `PostProcess` for full-screen passes.
+  </Card>
+  <Card title="Audio" icon="volume-high" href="/audio/overview">
+    `AudioEngine` wraps XAudio2 with device enumeration, 3D spatial audio via X3DAudio, streaming from `.xwb` wave banks, and dynamic sound effect instances.
+  </Card>
+  <Card title="Input" icon="gamepad" href="/input/gamepad">
+    `GamePad` for controller input via XInput, Windows.Gaming.Input, or GameInput; `Keyboard` for key-state tracking; `Mouse` for position and button state including relative movement mode.
+  </Card>
+  <Card title="Math" icon="square-root-variable" href="/math/simple-math">
+    `SimpleMath` wraps DirectXMath's SIMD vector and matrix types in C++ classes with operator overloads and implicit conversions, making everyday math far less verbose.
+  </Card>
+  <Card title="Utilities" icon="toolbox" href="/utilities/texture-loading">
+    `DDSTextureLoader` and `WICTextureLoader` for textures, `CommonStates` for cached D3D blend/depth/raster/sampler states, `GraphicsMemory` for dynamic allocations, `BufferHelpers` for constant and vertex buffers, and `ScreenGrab` for screenshots.
+  </Card>
+  <Card title="Tools" icon="wrench" href="/utilities/tools">
+    `MakeSpriteFont` converts fonts to the binary format used by `SpriteFont`. `XWBTool` builds XACT-style wave banks for use with `WaveBank`.
+  </Card>
+</CardGroup>
+
+## Supported platforms
+
+DirectXTK targets all major Windows and Xbox developer platforms:
+
+- **Win32 desktop** — Windows 8.1 or later (x86, x64, ARM64). The default build uses XAudio 2.8.
+- **Universal Windows Platform (UWP)** — Windows 10 and Windows 11 (x86, x64, ARM64). Uses XAudio 2.9 and Windows.Gaming.Input.
+- **Xbox GDK** — Xbox Series X|S targets via the Microsoft Game Development Kit, using XAudio 2.9 and GameInput.
+- **Xbox One XDK (legacy)** — Xbox One via the legacy Xbox One XDK using the `x64-Debug-Durango` and `x64-Release-Durango` CMake presets.
+
+ARM64 is supported for desktop and UWP projects. Building for ARM64 requires installing the ARM64 toolset in Visual Studio.
+
+## No legacy DirectX SDK required
+
+DirectXTK is designed to work with the Windows SDK alone. All components build without any dependency on the legacy DirectX SDK. If you encounter guidance suggesting you install the DirectX SDK from 2010, you do not need it for any functionality provided by DirectXTK. See [Where is the DirectX SDK?](https://aka.ms/dxsdk) for background.
+
+## Namespaces
+
+All DirectXTK types live in the `DirectX` C++ namespace. Starting with the September 2022 release, the library also uses a `DX11` inline namespace to produce link-unique names, so you may see `DirectX::DX11::SpriteBatch` in linker output. In your own code you do not need to add the `DX11` qualifier — `using namespace DirectX;` is sufficient, just as it is for DirectXMath types.
+
+```cpp
+using namespace DirectX;
+
+// Both of these work without the DX11:: qualifier:
+CommonStates states(device);
+SpriteBatch spriteBatch(context);
+```
+
+## Compiler and SDK requirements
+
+DirectXTK requires Visual Studio 2022, Visual Studio 2026, clang for Windows v12 or later, or MinGW 12.2. The Windows 10 May 2020 Update SDK (19041) or later is required. When using clang/LLVM for the ARM64/AArch64 platform, the Windows 11 SDK (22000) or later is required.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Add DirectXTK to a project, include headers, and write your first render loop.
+  </Card>
+  <Card title="Building" icon="hammer" href="/building">
+    Detailed instructions for NuGet, vcpkg, CMake, and MSBuild across all platforms.
+  </Card>
+</CardGroup>

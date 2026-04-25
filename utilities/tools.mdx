@@ -1,0 +1,319 @@
+---
+title: "DirectXTK command-line tools: MakeSpriteFont and XWBTool"
+description: "Build sprite font binaries and XACT-compatible wave banks for use with SpriteFont and WaveBank, plus helpers for vertex types and buffer creation."
+---
+
+DirectXTK ships two standalone command-line tools alongside the runtime library: `MakeSpriteFont` converts system or bitmap fonts into the `.spritefont` binary format consumed by `SpriteFont`, and `XWBTool` packs `.wav` files into XACT 3-compatible wave bank (`.xwb`) archives consumed by `WaveBank`. Both tools are available as winget packages ported by Imre Eilertsen.
+
+---
+
+## MakeSpriteFont
+
+`MakeSpriteFont` is a C# .NET tool that rasterizes a TrueType/OpenType system font — or imports a pre-drawn bitmap font — and emits a binary `.spritefont` file. The `SpriteFont` class in DirectXTK reads these files directly at runtime.
+
+### Input sources
+
+`MakeSpriteFont` accepts two kinds of source:
+
+- **System font name** — any TrueType or OpenType font installed on the build machine (e.g., `"Arial"`)
+- **Bitmap font** — a `.bmp`, `.png`, or `.gif` file where each glyph is separated by a specific color key
+
+### Command syntax
+
+```bash
+MakeSpriteFont <SourceFont> <OutputFile> [options]
+```
+
+Both `<SourceFont>` and `<OutputFile>` are required.
+
+### Key options
+
+| Option | Default | Description |
+|---|---|---|
+| `/FontSize:<float>` | `23` | Point size for TrueType fonts. Ignored for bitmap fonts. |
+| `/FontStyle:<style>` | `Regular` | `Regular`, `Bold`, `Italic`, or `Bold,Italic`. |
+| `/CharacterRegion:<range>` | `0x20–0x7F` | Unicode range(s) to include, e.g. `/CharacterRegion:0x20-0x7F`. Specify multiple times to add more ranges. |
+| `/DefaultCharacter:<codepoint>` | `0` | Fallback character when the renderer encounters a missing glyph. Set to `0` to throw on missing characters. |
+| `/LineSpacing:<float>` | `0` | Adjusts line spacing. Negative brings lines closer; positive adds space. |
+| `/CharacterSpacing:<float>` | `0` | Adjusts per-character advance width. |
+| `/Sharp` | off | Uses sharp (aliased) rasterization instead of ClearType anti-aliasing for TrueType fonts. |
+| `/TextureFormat:<fmt>` | `Auto` | Output texture format: `Auto`, `Rgba32`, `Bgra4444`, or `CompressedMono`. `Auto` uses compressed mono for white-on-transparent fonts and RGBA32 for color fonts. |
+| `/NoPremultiply` | off | Skip premultiplying alpha. By default, the tool premultiplies alpha so `SpriteBatch` can use `AlphaBlend` mode. |
+| `/FastPack` | off | Use a faster but less optimal glyph packing algorithm. Useful for very large fonts where tight packing is too slow. |
+| `/FeatureLevel:<FL>` | `FL9_1` | Suppresses feature-level warnings for texture sizes above the specified level. |
+| `/DebugOutputSpriteSheet:<file>` | — | Saves the generated glyph atlas as an image for inspection. |
+
+### Examples
+
+```bash
+# Rasterize Arial at 32pt, ASCII range, into a .spritefont
+MakeSpriteFont "Arial" arial32.spritefont /FontSize:32
+
+# Include Latin Extended-A in addition to basic ASCII
+MakeSpriteFont "Arial" arial32.spritefont /FontSize:32 ^
+    /CharacterRegion:0x20-0x7F /CharacterRegion:0x100-0x17F
+
+# Import a bitmap font (glyph atlas) directly
+MakeSpriteFont myfont.png myfont.spritefont
+
+# Bold, italic, sharp rasterization, compressed mono output
+MakeSpriteFont "Consolas" consolas24.spritefont /FontSize:24 ^
+    /FontStyle:Bold,Italic /Sharp /TextureFormat:CompressedMono
+```
+
+<Note>
+Texture size warnings reference Direct3D feature levels. A font rasterized at a large point size with many character regions may produce a glyph atlas that exceeds 2048×2048 (FL9.3 limit) or 4096×4096 (FL10.0 limit). The tool warns but still writes the output; ensure your target feature level supports the texture size.
+</Note>
+
+---
+
+## XWBTool
+
+`XWBTool` packs one or more `.wav` audio files into an XACT 3-compatible wave bank binary (`.xwb`). The `WaveBank` class in DirectXTK loads these files for efficient streaming or in-memory playback. The tool requires C++17 and does not format-convert or compress audio data — all `.wav` files must already be in the desired format.
+
+### Command syntax
+
+```bash
+xwbtool <options> [--] <wav-files>
+```
+
+Use `--` before input paths that begin with `-` or `/` to prevent them from being parsed as options.
+
+### Key options
+
+XWBTool supports both short flags and GNU-style long options (added October 2024):
+
+| Short | Long | Description |
+|---|---|---|
+| `-r` | | Enables recursive wildcard file search through subdirectories. |
+| | `-flist <file>`, `--file-list <file>` | Reads input file paths from a text file (one path per line). Lines starting with `#` are comments; lines starting with `-` exclude files. |
+| `-s` | `--streaming` | Creates a streaming wave bank. Without this flag, the tool creates an in-memory wave bank. |
+| `-af` | `--advanced-format` | For streaming banks, uses 4 KB sector alignment instead of 2 KB. Required for advanced-format drives that do not support 512-byte emulation. |
+| `-o <file>` | | Sets the output `.xwb` filename. |
+| `-h <file>` | | Writes a C/C++ header with enum constants for each wave bank entry. |
+| `-l` | `--to-lowercase` | Forces the output filename to lower case. |
+| `-y` | `--overwrite` | Overwrites an existing output file without prompting. |
+| `-c` | `--compact` | Forces creation of a compact wave bank. |
+| `-nc` | `--no-compact` | Forces creation of a non-compact wave bank. |
+| `-f` | `--friendly-names` | Embeds entry friendly names (derived from source file names) in the wave bank. |
+| | `-nologo` | Suppresses the copyright header. |
+
+### Examples
+
+```bash
+# Build an in-memory wave bank from all WAV files in the current directory
+xwbtool -o sounds.xwb *.wav
+
+# Build a streaming wave bank with a matching C++ header
+xwbtool --streaming -o music.xwb -h music.h track01.wav track02.wav track03.wav
+
+# Recursively pack all WAV files, overwriting existing output
+xwbtool -r -y -o allsounds.xwb *.wav
+
+# Use a file list and advanced-format alignment for streaming
+xwbtool --streaming --advanced-format --file-list filelist.txt -o stream.xwb
+```
+
+The generated C++ header (via `-h`) looks like this:
+
+```cpp
+#pragma once
+
+enum XACT_WAVEBANK_SOUNDS : unsigned int
+{
+    XACT_WAVEBANK_SOUNDS_EXPLOSION  = 0,
+    XACT_WAVEBANK_SOUNDS_FOOTSTEP   = 1,
+    XACT_WAVEBANK_SOUNDS_GUNSHOT    = 2,
+};
+
+#define XACT_WAVEBANK_SOUNDS_ENTRY_COUNT 3
+```
+
+Use these enum values with `WaveBank::Play(index)` to reference entries by name rather than by magic numbers.
+
+---
+
+## winget installation
+
+Both tools are available via winget through community-maintained packages:
+
+```bash
+winget install directxtk-makespritefont
+winget install directxtk-xwbtool
+```
+
+<Note>
+These winget packages are maintained by Imre Eilertsen and are separate from the main Microsoft DirectXTK repository. Check package versions match your DirectXTK library version before use.
+</Note>
+
+---
+
+## VertexTypes
+
+`VertexTypes.h` declares a set of standard vertex structs used by `PrimitiveBatch`, `GeometricPrimitive`, and the built-in effects. Every struct exposes a static `InputElements` array and `InputElementCount` constant compatible with `CreateInputLayoutFromEffect`.
+
+| Struct | Fields | Element count |
+|---|---|---|
+| `VertexPosition` | `XMFLOAT3 position` | 1 |
+| `VertexPositionColor` | `position`, `XMFLOAT4 color` | 2 |
+| `VertexPositionTexture` | `position`, `XMFLOAT2 textureCoordinate` | 2 |
+| `VertexPositionDualTexture` | `position`, `textureCoordinate0`, `textureCoordinate1` | 3 |
+| `VertexPositionNormal` | `position`, `XMFLOAT3 normal` | 2 |
+| `VertexPositionColorTexture` | `position`, `color`, `textureCoordinate` | 3 |
+| `VertexPositionNormalColor` | `position`, `normal`, `color` | 3 |
+| `VertexPositionNormalTexture` | `position`, `normal`, `textureCoordinate` | 3 |
+| `VertexPositionNormalColorTexture` | `position`, `normal`, `color`, `textureCoordinate` | 4 |
+| `VertexPositionNormalTangentColorTexture` | `position`, `normal`, `XMFLOAT4 tangent`, `uint32_t color`, `textureCoordinate` | 5 |
+| `VertexPositionNormalTangentColorTextureSkinning` | Above + `uint32_t indices`, `uint32_t weights` | 7 |
+
+`VertexPositionNormalTangentColorTexture` and its skinning variant are designed for the Visual Studio Shader Designer (DGSL) workflow. The `color` field is packed as a `uint32_t` RGBA value rather than an `XMFLOAT4`; use `SetColor(XMFLOAT4)` to write it correctly.
+
+---
+
+## BufferHelpers
+
+`BufferHelpers.h` provides functions for creating initialized D3D11 buffer and texture resources without manually filling out `D3D11_BUFFER_DESC` and `D3D11_SUBRESOURCE_DATA` structs.
+
+### CreateStaticBuffer
+
+Creates an immutable (`D3D11_USAGE_DEFAULT`) buffer from a CPU-side data array:
+
+```cpp
+// From a raw pointer and explicit element count + stride
+HRESULT CreateStaticBuffer(
+    ID3D11Device*   device,
+    const void*     ptr,
+    size_t          count,
+    size_t          stride,
+    unsigned int    bindFlags,
+    ID3D11Buffer**  pBuffer) noexcept;
+
+// Typed template overload — infers stride from sizeof(T)
+template<typename T>
+HRESULT CreateStaticBuffer(
+    ID3D11Device*   device,
+    const T*        data,
+    size_t          count,
+    unsigned int    bindFlags,
+    ID3D11Buffer**  pBuffer) noexcept;
+
+// Container overload — works with std::vector, std::array, etc.
+template<typename T>
+HRESULT CreateStaticBuffer(
+    ID3D11Device*   device,
+    const T&        data,        // any container with .data() and .size()
+    unsigned int    bindFlags,
+    ID3D11Buffer**  pBuffer) noexcept;
+```
+
+```cpp
+// Example: vertex buffer from a std::vector
+std::vector<DirectX::VertexPositionNormalTexture> vertices = { ... };
+
+ComPtr<ID3D11Buffer> vb;
+HRESULT hr = DirectX::CreateStaticBuffer(
+    d3dDevice,
+    vertices,
+    D3D11_BIND_VERTEX_BUFFER,
+    &vb);
+```
+
+### ConstantBuffer
+
+`ConstantBuffer<T>` is a strongly typed wrapper around a D3D11 constant buffer that handles descriptor creation and `Map`/`Unmap` internally:
+
+```cpp
+DirectX::ConstantBuffer<MyConstants> cb(d3dDevice);
+
+// Update every frame
+cb.SetData(d3dContext, myConstantsValue);
+
+// Bind to vertex shader slot 0
+auto* buf = cb.GetBuffer();
+d3dContext->VSSetConstantBuffers(0, 1, &buf);
+```
+
+### CreateTextureFromMemory
+
+Creates 1D, 2D, or 3D textures from CPU-side pixel data:
+
+```cpp
+// 2D texture
+HRESULT CreateTextureFromMemory(
+    ID3D11Device*              device,
+    size_t width, size_t height,
+    DXGI_FORMAT                format,
+    const D3D11_SUBRESOURCE_DATA& initData,
+    ID3D11Texture2D**          texture,
+    ID3D11ShaderResourceView** textureView,
+    unsigned int               bindFlags = D3D11_BIND_SHADER_RESOURCE) noexcept;
+```
+
+---
+
+## DirectXHelpers
+
+`DirectXHelpers.h` provides miscellaneous utility functions and classes that complement the core D3D11 API.
+
+### SetDebugObjectName
+
+Attaches a human-readable name to any `ID3D11DeviceChild` resource. In debug or profile builds, PIX and the D3D11 debug layer use this name in event lists and leak reports. In release builds, the function compiles to a no-op:
+
+```cpp
+ComPtr<ID3D11Buffer> vb;
+// ... create vb ...
+DirectX::SetDebugObjectName(vb.Get(), "PlayerMesh_VB");
+```
+
+Both `const char[N]` and `const wchar_t[N]` overloads are provided.
+
+### CreateInputLayoutFromEffect
+
+Creates an `ID3D11InputLayout` that matches a given `IEffect` shader's vertex input signature, using a caller-supplied `D3D11_INPUT_ELEMENT_DESC` array:
+
+```cpp
+HRESULT CreateInputLayoutFromEffect(
+    ID3D11Device*                     device,
+    IEffect*                          effect,
+    const D3D11_INPUT_ELEMENT_DESC*   desc,
+    size_t                            count,
+    ID3D11InputLayout**               pInputLayout) noexcept;
+
+// Template overload: reads InputElements and InputElementCount from a VertexType struct
+template<typename T>
+HRESULT CreateInputLayoutFromEffect(
+    ID3D11Device*       device,
+    IEffect*            effect,
+    ID3D11InputLayout** pInputLayout) noexcept;
+```
+
+```cpp
+ComPtr<ID3D11InputLayout> inputLayout;
+DirectX::CreateInputLayoutFromEffect<DirectX::VertexPositionNormalTexture>(
+    d3dDevice, basicEffect.get(), &inputLayout);
+```
+
+### MapGuard
+
+`MapGuard` is an RAII wrapper around `ID3D11DeviceContext::Map` / `Unmap` modeled after `std::lock_guard`. The resource is automatically unmapped when `MapGuard` goes out of scope, even if an exception is thrown:
+
+```cpp
+{
+    DirectX::MapGuard mapped(d3dContext, stagingTexture.Get(), 0,
+                             D3D11_MAP_READ, 0);
+
+    // mapped.get()           — pointer to the first row
+    // mapped.scanline(row)   — pointer to a specific row
+    // mapped.RowPitch        — bytes per row (inherited from D3D11_MAPPED_SUBRESOURCE)
+} // Unmap called automatically here
+```
+
+### Math helpers
+
+`DirectXHelpers.h` also provides constexpr/inline math utilities:
+
+| Function | Description |
+|---|---|
+| `IsPowerOf2(x)` | Returns `true` if `x` is a non-zero power of two. |
+| `AlignDown(size, alignment)` | Rounds `size` down to the nearest multiple of `alignment` (must be a power of two). |
+| `AlignUp(size, alignment)` | Rounds `size` up to the nearest multiple of `alignment` (must be a power of two). |

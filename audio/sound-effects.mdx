@@ -1,0 +1,229 @@
+---
+title: "SoundEffect and SoundEffectInstance in DirectXTK"
+description: "Load .wav files with SoundEffect, create controllable SoundEffectInstance objects, apply X3DAudio 3D positioning, and stream audio with SoundStreamInstance."
+---
+
+`SoundEffect` loads and owns wave audio data. From it you can fire one-shot sounds with `Play()` or create `SoundEffectInstance` objects that give you full control over playback state, volume, pitch, pan, and 3D position. For audio that should stream from disk rather than load entirely into memory, use `SoundStreamInstance` via a streaming `WaveBank`.
+
+## Loading a SoundEffect
+
+<Tabs>
+  <Tab title="From file">
+    Pass a wide-character path to a `.wav` file. The file is loaded and decoded synchronously in the constructor.
+
+    ```cpp
+    auto engine = std::make_unique<DirectX::AudioEngine>();
+
+    auto gunshot = std::make_unique<DirectX::SoundEffect>(
+        engine.get(), L"gunshot.wav");
+    ```
+
+    Supported formats include PCM (8- and 16-bit), ADPCM, xWMA, and (on Xbox/GDK) XMA2.
+  </Tab>
+  <Tab title="From memory">
+    Supply a buffer you own, the wave format descriptor, and a pointer into the buffer where audio data begins. The `SoundEffect` takes ownership of `wavData`.
+
+    ```cpp
+    std::unique_ptr<uint8_t[]> wavData;
+    const WAVEFORMATEX* wfx   = nullptr;
+    const uint8_t*      start = nullptr;
+    size_t              bytes = 0;
+
+    // ... populate wavData, wfx, start, bytes ...
+
+    auto sfx = std::make_unique<DirectX::SoundEffect>(
+        engine.get(), wavData, wfx, start, bytes);
+    ```
+
+    A variant constructor accepts `loopStart` and `loopLength` sample offsets for sounds with embedded loop points.
+  </Tab>
+</Tabs>
+
+## One-shot playback
+
+`SoundEffect::Play()` submits a fire-and-forget voice. You cannot pause, loop, or apply 3D to a one-shot.
+
+```cpp
+// Play at default volume, pitch, and pan
+gunshot->Play();
+
+// Play with explicit parameters
+// volume: 0.0 (silent) to 1.0 (full); pitch: -1.0 to 1.0 semitones; pan: -1.0 (left) to 1.0 (right)
+gunshot->Play(/* volume */ 0.8f, /* pitch */ 0.0f, /* pan */ 0.0f);
+```
+
+One-shot voices are automatically retired to the pool by `AudioEngine::Update()` when the sound finishes.
+
+## Creating a SoundEffectInstance
+
+For controllable playback, call `CreateInstance()`. Each instance gets its own XAudio2 source voice.
+
+```cpp
+DirectX::SOUND_EFFECT_INSTANCE_FLAGS flags =
+    DirectX::SoundEffectInstance_Default;
+
+auto inst = gunshot->CreateInstance(flags);
+```
+
+### SOUND_EFFECT_INSTANCE_FLAGS
+
+| Flag | Value | Description |
+|---|---|---|
+| `SoundEffectInstance_Default` | `0x0` | Standard stereo playback |
+| `SoundEffectInstance_Use3D` | `0x1` | Enable `Apply3D()` on this instance |
+| `SoundEffectInstance_ReverbUseFilters` | `0x2` | Route reverb through a low-pass filter |
+| `SoundEffectInstance_NoSetPitch` | `0x4` | Omit pitch-shift processing (reduces CPU cost) |
+| `SoundEffectInstance_UseRedirectLFE` | `0x8` | Redirect low-frequency content to LFE channel |
+| `SoundEffectInstance_ZeroCenter3D` | `0x10` | Treat center speaker as silent during 3D panning |
+
+Flags must be chosen at creation time and cannot be changed later.
+
+## Playback control
+
+```cpp
+inst->Play();            // Start or resume; does not loop
+inst->Play(true);        // Start and loop until Stop() is called
+inst->Pause();           // Pause (retains voice and position)
+inst->Resume();          // Resume from paused position
+inst->Stop();            // Stop immediately; voice is returned to pool
+inst->Stop(false);       // Stop after the current buffer finishes
+
+// Query state
+DirectX::SoundState state = inst->GetState();
+// state is STOPPED, PLAYING, or PAUSED
+
+bool looped = inst->IsLooped();
+```
+
+## Volume, pitch, and pan
+
+```cpp
+inst->SetVolume(0.5f);  // 0.0 (silent) to 1.0 (full)
+inst->SetPitch(0.5f);   // -1.0 to 1.0; maps to a one-octave range
+inst->SetPan(-0.5f);    // -1.0 (full left) to 1.0 (full right)
+```
+
+<Note>
+`SetPitch()` has no effect on instances created with `SoundEffectInstance_NoSetPitch`. Attempting to set pan on a 3D instance (`SoundEffectInstance_Use3D`) is ignored — the 3D calculation drives the channel matrix instead.
+</Note>
+
+## 3D spatial audio
+
+To position a sound in 3D space, create the instance with `SoundEffectInstance_Use3D`, set up an `AudioEmitter` (the sound source) and an `AudioListener` (the camera/player), and call `Apply3D()`.
+
+### AudioEmitter
+
+`AudioEmitter` extends `X3DAUDIO_EMITTER` with helper methods:
+
+```cpp
+DirectX::AudioEmitter emitter;
+
+// Set world-space position (updates each frame as the object moves)
+emitter.SetPosition(XMFLOAT3(10.f, 0.f, -5.f));
+
+// Set velocity (used for Doppler calculation)
+emitter.SetVelocity(XMFLOAT3(0.f, 0.f, 2.f));
+
+// Or let Update() compute velocity and orientation automatically from position change:
+emitter.Update(newPosition, XMVectorSet(0,1,0,0), deltaTime);
+```
+
+### AudioListener
+
+`AudioListener` extends `X3DAUDIO_LISTENER` with the same helpers:
+
+```cpp
+DirectX::AudioListener listener;
+
+listener.SetPosition(camera.GetPosition());
+listener.SetOrientation(camera.GetForward(), camera.GetUp());
+
+// Or use Update() for automatic velocity/orientation tracking:
+listener.Update(cameraPosition, upVector, deltaTime);
+```
+
+### Applying 3D each frame
+
+```cpp
+// Must be called every frame for moving emitters/listeners.
+// Pass true for right-handed coordinates (default), false for left-handed.
+inst->Apply3D(listener, emitter, /* rhcoords */ true);
+```
+
+`Apply3D()` calls X3DAudio internally and sets the XAudio2 source voice channel matrix, volume, and pitch to produce distance attenuation, Doppler shift, and panning.
+
+<Warning>
+`Apply3D()` is only valid on instances created with `SoundEffectInstance_Use3D`. Call it after `Play()` and before `AudioEngine::Update()` each frame. Failing to call it every frame leaves the last computed 3D position in effect.
+</Warning>
+
+### Full 3D example
+
+```cpp
+auto engine  = std::make_unique<DirectX::AudioEngine>(
+    DirectX::AudioEngine_EnvironmentalReverb);
+auto sfx     = std::make_unique<DirectX::SoundEffect>(engine.get(), L"engine.wav");
+auto inst    = sfx->CreateInstance(DirectX::SoundEffectInstance_Use3D);
+
+DirectX::AudioEmitter  emitter;
+DirectX::AudioListener listener;
+
+inst->Play(true /* loop */);
+
+// Per-frame update loop:
+while (running)
+{
+    float dt = timer.GetElapsedSeconds();
+
+    emitter.Update(vehiclePos, g_XMIdentityR1, dt);
+    listener.Update(cameraPos, g_XMIdentityR1, dt);
+
+    inst->Apply3D(listener, emitter);
+
+    engine->Update();
+}
+```
+
+## Querying a SoundEffect
+
+```cpp
+size_t bytes = gunshot->GetSampleSizeInBytes();   // Raw audio data size
+size_t samps = gunshot->GetSampleDuration();       // Duration in samples
+size_t ms    = gunshot->GetSampleDurationMS();     // Duration in milliseconds
+bool   inUse = gunshot->IsInUse();                 // True if any instances or one-shots are active
+
+const WAVEFORMATEX* wfx = gunshot->GetFormat();    // Wave format descriptor
+```
+
+## SoundStreamInstance
+
+`SoundStreamInstance` provides the same interface as `SoundEffectInstance` but reads audio data from disk in chunks rather than loading everything into memory upfront. It can only be created from a **streaming** `WaveBank` (see [WaveBank](/audio/wave-bank)).
+
+```cpp
+// waveBank must have been created from a streaming .xwb file
+auto streamInst = waveBank->CreateStreamInstance(
+    /* index */ 0,
+    DirectX::SoundEffectInstance_Use3D);
+
+streamInst->Play(true);
+
+// Apply3D, SetVolume, Pause, Stop — all work identically to SoundEffectInstance
+streamInst->Apply3D(listener, emitter);
+
+// Must call AudioEngine::Update() every frame to pump streaming I/O
+engine->Update();
+```
+
+<Note>
+Streaming instances consume less memory than in-memory instances for long audio (music, ambient loops) but introduce a small read-ahead latency. Keep streaming wave banks open for the lifetime of any `SoundStreamInstance` created from them.
+</Note>
+
+## The Update() requirement
+
+`AudioEngine::Update()` drives the retirement of finished one-shot voices and the streaming I/O for `SoundStreamInstance`. Always call it once per frame:
+
+```cpp
+if (!engine->Update())
+{
+    // Engine is in silent mode; check IsCriticalError() for hard failures
+}
+```

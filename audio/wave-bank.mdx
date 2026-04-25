@@ -1,0 +1,220 @@
+---
+title: "WaveBank: batched audio assets in DirectXTK"
+description: "WaveBank loads XACT-style .xwb files for efficient batched audio. Play sounds by index or name, create controllable instances, and stream large files from disk."
+---
+
+`WaveBank` loads an XACT-style binary wave bank (`.xwb`) file — a container that packs multiple audio clips into a single file. Instead of opening hundreds of individual `.wav` files, you ship one wave bank and reference sounds by integer index or by a friendly name embedded in the bank. Wave banks come in two forms: **in-memory** banks, which load all audio data into RAM, and **streaming** banks, which read audio from disk on demand.
+
+## Building a wave bank with xwbtool
+
+Before you can use a `WaveBank` in code you must build the `.xwb` file from a set of `.wav` files using the **xwbtool** command-line tool included in the DirectXTK source under `XWBTool/`.
+
+```bash
+# Basic in-memory bank: pack all .wav files in the current directory
+xwbtool -o sounds.xwb *.wav
+
+# Streaming bank (-s flag): audio is read from disk at runtime
+xwbtool -s -o music.xwb ambient01.wav ambient02.wav ambient03.wav
+
+# Include friendly names so you can look up sounds by string at runtime
+xwbtool -f -o sounds.xwb *.wav
+
+# Generate a C/C++ header with named constants for each entry
+xwbtool -f -h sounds.h -o sounds.xwb *.wav
+
+# Streaming bank with 4K sector alignment (advanced-format drives)
+xwbtool -s -af -o music.xwb *.wav
+
+# Show all options
+xwbtool --help
+```
+
+Key xwbtool flags:
+
+| Flag | Long form | Description |
+|---|---|---|
+| `-o <file>` | | Output `.xwb` filename |
+| `-s` | `--streaming` | Create a streaming wave bank |
+| `-af` | `--advanced-format` | Use 4096-byte sector alignment instead of 2048 |
+| `-f` | `--friendly-names` | Embed entry names in the bank for `Find()` / name-based lookup |
+| `-h <file>` | | Output a C/C++ header with an enum of entry indices |
+| `-nc` | `--no-compact` | Force non-compact bank format |
+| `-y` | `--overwrite` | Overwrite the output file if it already exists |
+| `-flist <file>` | `--file-list` | Read input `.wav` paths from a text file (one per line) |
+
+<Tip>
+Use the `-h` flag to generate a typed C++ enum. Include that header in your game code to reference sounds by name rather than by magic integers — for example `XACT_WAVEBANK_SOUNDS_EXPLOSION` instead of `3`.
+</Tip>
+
+## Loading a WaveBank
+
+```cpp
+#include "Audio.h"
+
+auto engine   = std::make_unique<DirectX::AudioEngine>();
+
+// In-memory bank: entire audio data is loaded into RAM
+auto sfxBank  = std::make_unique<DirectX::WaveBank>(
+    engine.get(), L"sounds.xwb");
+
+// Streaming bank: audio data stays on disk
+auto musicBank = std::make_unique<DirectX::WaveBank>(
+    engine.get(), L"music.xwb");
+```
+
+The constructor throws `std::exception` if the file cannot be opened or is not a valid wave bank.
+
+## Playing sounds by index
+
+### One-shot playback
+
+```cpp
+// Fire and forget at default volume/pitch/pan
+sfxBank->Play(0u);
+
+// Fire and forget with explicit parameters
+sfxBank->Play(
+    2u,       // index
+    0.8f,     // volume (0.0–1.0)
+    0.0f,     // pitch (-1.0 to 1.0)
+    0.0f      // pan   (-1.0 left to 1.0 right)
+);
+```
+
+### Controllable instance
+
+```cpp
+// Create a SoundEffectInstance for full control
+auto inst = sfxBank->CreateInstance(
+    1u,  // index
+    DirectX::SoundEffectInstance_Default);
+
+inst->Play(true /* loop */);
+inst->SetVolume(0.6f);
+inst->Pause();
+inst->Resume();
+inst->Stop();
+```
+
+## Playing sounds by friendly name
+
+If you built the bank with `-f` (friendly names), you can look up entries by their original filename stem:
+
+```cpp
+// One-shot by name
+sfxBank->Play("explosion");
+
+// Find the index for later use
+int idx = sfxBank->Find("explosion"); // returns -1 if not found
+
+// CreateInstance by name
+auto inst = sfxBank->CreateInstance("gunshot");
+```
+
+<Note>
+Name lookup uses the file's stem (filename without extension) as stored by xwbtool. Names are case-sensitive on all platforms. Use `Find()` to convert a name to an index once at load time if you call it frequently.
+</Note>
+
+## Streaming instances
+
+A streaming `WaveBank` (built with `-s`) must use `CreateStreamInstance()` instead of `CreateInstance()`. The audio data is read from disk in background chunks while the instance plays.
+
+```cpp
+auto streamInst = musicBank->CreateStreamInstance(
+    0u,  // index
+    DirectX::SoundEffectInstance_Default);
+
+streamInst->Play(true /* loop */);
+
+// Per-frame: must call Update() to pump streaming I/O
+engine->Update();
+```
+
+<Warning>
+Do not call `CreateInstance()` on a streaming wave bank — it will throw. Conversely, `CreateStreamInstance()` is only valid on streaming banks. Check `WaveBank::IsStreamingBank()` if you need to handle both types with shared code.
+</Warning>
+
+## In-memory vs streaming: choosing the right type
+
+| | In-memory bank | Streaming bank |
+|---|---|---|
+| `IsStreamingBank()` | `false` | `true` |
+| Audio data location | RAM | Disk (read ahead) |
+| `CreateInstance()` | Supported | Not supported |
+| `CreateStreamInstance()` | Not supported | Supported |
+| Best for | Short SFX, UI sounds | Music, long ambient loops |
+| Memory overhead | Full audio data loaded | Small ring buffer per instance |
+
+## Querying bank entries
+
+```cpp
+size_t bytes = sfxBank->GetSampleSizeInBytes(idx);  // Audio data size in bytes
+size_t samps = sfxBank->GetSampleDuration(idx);      // Duration in samples
+size_t ms    = sfxBank->GetSampleDurationMS(idx);    // Duration in milliseconds
+
+WAVEFORMATEX wfxBuf[4] = {};
+const WAVEFORMATEX* wfx = sfxBank->GetFormat(
+    idx,
+    reinterpret_cast<WAVEFORMATEX*>(wfxBuf), sizeof(wfxBuf));
+```
+
+## Bank state
+
+```cpp
+bool ready    = sfxBank->IsPrepared();      // Bank is loaded and ready for playback
+bool inUse    = sfxBank->IsInUse();         // One or more instances are active
+bool stream   = sfxBank->IsStreamingBank(); // True for streaming banks
+bool advanced = sfxBank->IsAdvancedFormat();// True if using 4K sector alignment
+```
+
+## Complete example: sound effects bank
+
+```cpp
+#include "Audio.h"
+#include "sounds.h"  // generated by xwbtool -h; defines XACT_WAVEBANK_SOUNDS_*
+
+auto engine  = std::make_unique<DirectX::AudioEngine>();
+auto sfxBank = std::make_unique<DirectX::WaveBank>(engine.get(), L"sounds.xwb");
+
+// One-shot: no state to manage
+sfxBank->Play(XACT_WAVEBANK_SOUNDS_EXPLOSION);
+
+// Looping ambient with volume control
+auto ambient = sfxBank->CreateInstance(XACT_WAVEBANK_SOUNDS_WIND);
+ambient->Play(true);
+ambient->SetVolume(0.4f);
+
+// Per-frame
+while (running)
+{
+    engine->Update();
+}
+
+// Instances must be destroyed before the WaveBank and AudioEngine
+ambient.reset();
+sfxBank.reset();
+engine.reset();
+```
+
+## Complete example: streaming music bank
+
+```bash
+xwbtool -s -f -h music.h -o music.xwb track01.wav track02.wav
+```
+
+```cpp
+#include "Audio.h"
+#include "music.h"  // defines XACT_WAVEBANK_MUSIC_TRACK01, etc.
+
+auto engine    = std::make_unique<DirectX::AudioEngine>();
+auto musicBank = std::make_unique<DirectX::WaveBank>(engine.get(), L"music.xwb");
+
+auto track = musicBank->CreateStreamInstance(XACT_WAVEBANK_MUSIC_TRACK01);
+track->Play(true /* loop */);
+
+while (running)
+{
+    // Update() pumps streaming I/O for SoundStreamInstance
+    engine->Update();
+}
+```

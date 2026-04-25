@@ -1,0 +1,115 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "DirectX Tool Kit",
+  "projectDescription": "A collection of helper classes for writing DirectX 11 C++ code targeting Win32 desktop, UWP, and Xbox platforms.",
+  "theme": "aspen",
+  "primaryColor": "#0078D4",
+  "lightColor": "#E8F2FB",
+  "darkColor": "#003A6B",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "building"
+            ]
+          },
+          {
+            "group": "Rendering",
+            "pages": [
+              "rendering/effects",
+              "rendering/sprite-batch",
+              "rendering/sprite-font",
+              "rendering/geometric-primitives",
+              "rendering/models",
+              "rendering/post-process"
+            ]
+          },
+          {
+            "group": "Audio",
+            "pages": [
+              "audio/overview",
+              "audio/audio-engine",
+              "audio/sound-effects",
+              "audio/wave-bank"
+            ]
+          },
+          {
+            "group": "Input & Math",
+            "pages": [
+              "input/gamepad",
+              "input/keyboard-mouse",
+              "math/simple-math"
+            ]
+          },
+          {
+            "group": "Utilities",
+            "pages": [
+              "utilities/texture-loading",
+              "utilities/common-states",
+              "utilities/graphics-memory",
+              "utilities/tools"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Built-in shader effects: BasicEffect, PBREffect, NormalMapEffect, SkinnedEffect, and more",
+    "2D sprite rendering with SpriteBatch and bitmap text with SpriteFont",
+    "3D model loading from CMO, SDKMESH, and VBO formats",
+    "DirectXTK for Audio: XAudio2-based audio engine with 3D audio, streaming, and wave banks",
+    "SimpleMath: C++ wrapper for DirectXMath providing Vector2/3/4, Matrix, Quaternion types",
+    "Input helpers for GamePad (XInput/GameInput), Keyboard, and Mouse",
+    "Post-processing effects: bloom, blur, tone mapping, and more",
+    "Geometric primitive rendering: box, sphere, cylinder, teapot, torus, and more",
+    "Texture loading from DDS and WIC image formats",
+    "Cross-platform support: Win32 desktop, UWP, Xbox One, Xbox Series X|S (GDK)"
+  ],
+  "publicApiSurface": [
+    "BasicEffect",
+    "PBREffect / SkinnedPBREffect",
+    "NormalMapEffect / SkinnedNormalMapEffect",
+    "AlphaTestEffect",
+    "DualTextureEffect",
+    "EnvironmentMapEffect",
+    "SkinnedEffect",
+    "DGSLEffect / SkinnedDGSLEffect",
+    "DebugEffect",
+    "EffectFactory / PBREffectFactory / DGSLEffectFactory",
+    "SpriteBatch",
+    "SpriteFont",
+    "GeometricPrimitive",
+    "Model",
+    "BasicPostProcess",
+    "DualPostProcess",
+    "ToneMapPostProcess",
+    "AudioEngine",
+    "SoundEffect",
+    "SoundEffectInstance",
+    "SoundStreamInstance",
+    "WaveBank",
+    "GamePad",
+    "Keyboard",
+    "Mouse",
+    "SimpleMath::Vector2 / Vector3 / Vector4",
+    "SimpleMath::Matrix",
+    "SimpleMath::Quaternion",
+    "SimpleMath::Plane / Ray / Color / BoundingBox / BoundingSphere / BoundingFrustum / BoundingOrientedBox / BoundingFrustum",
+    "CommonStates",
+    "GraphicsMemory",
+    "PrimitiveBatch",
+    "DDSTextureLoader",
+    "WICTextureLoader",
+    "ScreenGrab",
+    "BufferHelpers",
+    "DirectXHelpers",
+    "VertexTypes"
+  ]
+}

@@ -1,0 +1,231 @@
+---
+title: "Loading and rendering 3D models in DirectX Tool Kit"
+description: "Load CMO, SDKMESH, and VBO model files with the Model class, then render them with full bone hierarchy, skinning, and effect factory material support."
+---
+
+The `Model` class provides a complete pipeline for loading, managing, and drawing 3D asset files. It decomposes into a hierarchy of `ModelMesh` objects, each containing one or more `ModelMeshPart` submeshes. Each part holds a vertex buffer, index buffer, input layout, and a shared `IEffect` pointer. All types live in `namespace DirectX::DX11` and are declared in `Model.h`.
+
+## Supported file formats
+
+<CardGroup cols={2}>
+  <Card title=".CMO" icon="file-code">
+    Visual Studio Content Pipeline format. Counter-clockwise winding by default. Supports bones and skinning. Load with `CreateFromCMO`.
+  </Card>
+  <Card title=".SDKMESH" icon="file-code">
+    DirectX SDK mesh format. Clockwise winding by default. Supports bones and skinning. Load with `CreateFromSDKMESH`.
+  </Card>
+  <Card title=".VBO" icon="file-code">
+    Simple vertex buffer object format. Clockwise winding by default. No material or bone support. Load with `CreateFromVBO`.
+  </Card>
+</CardGroup>
+
+## ModelLoaderFlags
+
+These flags control winding order, alpha handling, and skeletal data at load time.
+
+```cpp
+enum ModelLoaderFlags : uint32_t
+{
+    ModelLoader_Clockwise          = 0x0,   // Default for SDKMESH and VBO
+    ModelLoader_CounterClockwise   = 0x1,   // Default for CMO
+    ModelLoader_PremultipledAlpha  = 0x2,   // Treat textures as premultiplied alpha
+    ModelLoader_MaterialColorsSRGB = 0x4,   // Interpret material colors in sRGB
+    ModelLoader_AllowLargeModels   = 0x8,   // Allow index buffers > 64k entries
+    ModelLoader_IncludeBones       = 0x10,  // Load bone hierarchy
+    ModelLoader_DisableSkinning    = 0x20,  // Load bones but skip skinned shaders
+};
+```
+
+## Loading a model
+
+### From a CMO file
+
+```cpp
+DirectX::EffectFactory fxFactory(device);
+fxFactory.SetDirectory(L"Assets/Textures");
+
+// From file
+auto model = DirectX::Model::CreateFromCMO(
+    device,
+    L"MyCharacter.cmo",
+    fxFactory,
+    DirectX::ModelLoader_CounterClockwise | DirectX::ModelLoader_IncludeBones);
+
+// From memory blob
+auto model = DirectX::Model::CreateFromCMO(
+    device,
+    meshDataPtr, meshDataSize,
+    fxFactory);
+```
+
+### From an SDKMESH file
+
+```cpp
+DirectX::EffectFactory fxFactory(device);
+fxFactory.SetDirectory(L"Assets/Textures");
+
+auto model = DirectX::Model::CreateFromSDKMESH(
+    device,
+    L"MyMesh.sdkmesh",
+    fxFactory,
+    DirectX::ModelLoader_Clockwise);
+```
+
+### From a VBO file
+
+```cpp
+// VBO has no material data; supply an IEffect directly
+auto effect = std::make_shared<DirectX::BasicEffect>(device);
+effect->EnableDefaultLighting();
+
+auto model = DirectX::Model::CreateFromVBO(
+    device,
+    L"MyMesh.vbo",
+    effect);
+```
+
+<Tip>
+Use `PBREffectFactory` instead of `EffectFactory` when loading SDKMESH models that carry PBR material data (roughness/metalness textures). See the [Effects](/rendering/effects) page for factory configuration options.
+</Tip>
+
+## Drawing a model
+
+### Simple rigid draw
+
+```cpp
+DirectX::CommonStates states(device);
+
+model->Draw(
+    deviceContext,
+    states,
+    worldMatrix, viewMatrix, projMatrix);
+```
+
+### Wireframe draw
+
+```cpp
+model->Draw(deviceContext, states, world, view, proj,
+            /*wireframe=*/true);
+```
+
+### Custom state callback
+
+```cpp
+model->Draw(deviceContext, states, world, view, proj,
+            /*wireframe=*/false,
+            [&]()
+            {
+                // Override rasterizer state, etc.
+                deviceContext->RSSetState(myCustomRS.Get());
+            });
+```
+
+## Bone hierarchy and animation
+
+`Model` stores a flat array of `ModelBone` entries linked by parent/child/sibling indices. Load bone data by passing `ModelLoader_IncludeBones`.
+
+```cpp
+// Compute absolute transforms from the bind pose
+auto boneCount = model->bones.size();
+auto boneTransforms = DirectX::ModelBone::MakeArray(boneCount);
+model->CopyAbsoluteBoneTransformsTo(boneCount, boneTransforms.get());
+
+// Draw with per-bone transforms (rigid body animation)
+model->Draw(deviceContext, states, boneCount, boneTransforms.get(),
+            world, view, proj);
+```
+
+`CopyAbsoluteBoneTransforms` lets you first modify relative transforms (from an animation clip), then propagate them through the hierarchy:
+
+```cpp
+// Apply animation deltas to model->boneMatrices, then:
+model->CopyAbsoluteBoneTransforms(
+    boneCount, model->boneMatrices.get(),
+    boneTransforms.get());
+```
+
+## Skeletal (skinned) drawing
+
+Skinned meshes require effects that implement `IEffectSkinning` (e.g. `SkinnedEffect`, `SkinnedNormalMapEffect`, or `SkinnedPBREffect`). Load them by including `ModelLoader_IncludeBones` and letting `EffectFactory` select the skinned variant automatically.
+
+```cpp
+model->DrawSkinned(
+    deviceContext, states,
+    boneCount, boneTransforms.get(),
+    world, view, proj);
+```
+
+## Object hierarchy: Model → ModelMesh → ModelMeshPart
+
+```
+Model
+  └─ meshes : ModelMesh::Collection
+       └─ ModelMesh
+            ├─ name, boundingSphere, boundingBox
+            ├─ boneIndex, boneInfluences
+            └─ meshParts : ModelMeshPart::Collection
+                 └─ ModelMeshPart
+                      ├─ vertexBuffer, indexBuffer, inputLayout
+                      ├─ effect : shared_ptr<IEffect>
+                      └─ indexCount, startIndex, vertexOffset, primitiveType
+```
+
+### Drawing a single ModelMeshPart
+
+```cpp
+for (auto& mesh : model->meshes)
+{
+    mesh->PrepareForRendering(deviceContext, states);
+
+    for (auto& part : mesh->meshParts)
+    {
+        part->Draw(deviceContext,
+                   part->effect.get(),
+                   part->inputLayout.Get());
+    }
+}
+```
+
+### Replacing the effect on a mesh part
+
+```cpp
+auto newEffect = std::make_shared<DirectX::PBREffect>(device);
+// configure newEffect ...
+
+for (auto& mesh : model->meshes)
+    for (auto& part : mesh->meshParts)
+        part->ModifyEffect(device, newEffect);
+
+model->Modified(); // clear the internal effect cache
+```
+
+## Updating all effects at once
+
+`UpdateEffects` visits every `IEffect*` in the model, letting you set matrices or properties in one pass:
+
+```cpp
+model->UpdateEffects([&](DirectX::IEffect* effect)
+{
+    auto matrices = dynamic_cast<DirectX::IEffectMatrices*>(effect);
+    if (matrices)
+        matrices->SetMatrices(world, view, proj);
+});
+```
+
+<Note>
+Call `model->Modified()` after you change any part's effect or vertex layout. This clears DirectXTK's internal draw-call cache and prevents stale state.
+</Note>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Effects" href="/rendering/effects">
+    Configure EffectFactory, PBREffectFactory, and individual effect classes used by loaded models.
+  </Card>
+  <Card title="Geometric primitives" href="/rendering/geometric-primitives">
+    Draw procedural shapes without loading a file.
+  </Card>
+  <Card title="Post-process" href="/rendering/post-process">
+    Apply tone mapping and bloom after rendering your models.
+  </Card>
+</CardGroup>

@@ -1,133 +1,61 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
-icon: 'star'
+title: "DirectX Tool Kit: C++ helpers for DirectX 11"
+description: "DirectXTK is Microsoft's open-source collection of helper classes that simplify writing Direct3D 11 C++ code for desktop, UWP, and Xbox applications."
 ---
 
-## Setting up
+DirectX Tool Kit (DirectXTK) is a collection of helper classes for writing DirectX 11 C++ code. It covers rendering, audio, input, and math — letting you focus on your application instead of boilerplate. It works across Win32 desktop, Universal Windows Platform (UWP), and Xbox (via GDK), and is designed to build without the legacy DirectX SDK.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Set up DirectXTK and render your first scene in minutes.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Building" icon="hammer" href="/building">
+    Configure Visual Studio, CMake, or NuGet for your target platform.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Effects & Shaders" icon="wand-magic-sparkles" href="/rendering/effects">
+    Built-in shaders: BasicEffect, PBR, normal maps, skinning, and more.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Audio" icon="volume-high" href="/audio/overview">
+    XAudio2-based audio engine with 3D spatial audio and streaming support.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What's included
 
-Everything you need to create world-class documentation.
+DirectXTK is organized into several functional areas that work together or independently:
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={2}>
+  <Card title="Rendering" icon="cube" href="/rendering/effects">
+    Effects, SpriteBatch, SpriteFont, geometric primitives, model loading, and post-processing.
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="Audio" icon="music" href="/audio/overview">
+    AudioEngine, SoundEffect, WaveBank, and 3D audio with X3DAudio integration.
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Input & Math" icon="gamepad" href="/input/gamepad">
+    GamePad, Keyboard, Mouse helpers, and SimpleMath wrappers for DirectXMath.
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
+  <Card title="Utilities" icon="toolbox" href="/utilities/texture-loading">
+    Texture loaders (DDS, WIC), CommonStates, GraphicsMemory, and helper tools.
   </Card>
-</Columns>
+</CardGroup>
 
-## Make your content agent ready
+## Get started
 
-Make your docs work for humans and AI agents alike.
+<Steps>
+  <Step title="Install DirectXTK">
+    Add DirectXTK to your project via NuGet, vcpkg, or build from source. See the [Building guide](/building) for all options.
+  </Step>
+  <Step title="Include the headers">
+    Add the `Inc\` directory to your include path and include the headers you need — for example, `#include "SpriteBatch.h"` or `#include "Effects.h"`.
+  </Step>
+  <Step title="Initialize and use">
+    Create a `CommonStates` object, instantiate the helpers you need (e.g., `SpriteBatch`, `BasicEffect`), and call them each frame. See the [Quickstart](/quickstart) for a complete working example.
+  </Step>
+  <Step title="Explore the API">
+    Browse the Rendering, Audio, Input, and Utilities sections to learn about every class and its options.
+  </Step>
+</Steps>
 
-<Columns cols={2}>
-  <Card
-    title="Prompt component"
-    icon="robot"
-    href="/agent-ready/prompt"
-  >
-    Embed shareable AI prompts readers can copy or open in Cursor.
-  </Card>
-  <Card
-    title="Visibility"
-    icon="eye"
-    href="/agent-ready/visibility"
-  >
-    Show different content to humans and agents reading your docs.
-  </Card>
-  <Card
-    title="Contextual menu"
-    icon="bolt"
-    href="/agent-ready/contextual"
-  >
-    Give readers one-click access to Claude, ChatGPT, Cursor, and more.
-  </Card>
-  <Card
-    title="AI coding tools"
-    icon="wand-magic-sparkles"
-    href="/ai-tools/claude-code"
-  >
-    Set up Claude Code, Cursor, or Windsurf with Mintlify's skill.
-  </Card>
-</Columns>
-
-## Need inspiration?
-
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Note>
+DirectXTK requires Visual Studio 2022 or later (or clang for Windows v12+), and the Windows 10 May 2020 Update SDK (19041) or later. It does **not** require the legacy DirectX SDK.
+</Note>

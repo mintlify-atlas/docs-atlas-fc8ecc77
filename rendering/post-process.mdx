@@ -1,0 +1,306 @@
+---
+title: "Post-processing effects in DirectX Tool Kit"
+description: "Apply full-screen image effects—blur, bloom, tone mapping, and more—using IPostProcess, BasicPostProcess, DualPostProcess, and ToneMapPostProcess."
+---
+
+DirectXTK provides three concrete post-process classes, all implementing the `IPostProcess` interface. Each class operates on one or two full-screen textures bound as shader resource views, and writes the result to whatever render target is currently bound. Post-processing happens entirely on the GPU; no CPU readback is required.
+
+All types are declared in `PostProcess.h` inside `namespace DirectX::DX11`.
+
+## IPostProcess interface
+
+```cpp
+class IPostProcess
+{
+public:
+    // Execute the pass. Optionally override sampler or blend state via setCustomState.
+    virtual void __cdecl Process(
+        _In_ ID3D11DeviceContext* deviceContext,
+        _In_ std::function<void __cdecl()> setCustomState = nullptr) = 0;
+};
+```
+
+Bind your source texture(s) and output render target **before** calling `Process`. The call issues a single full-screen triangle draw and returns immediately.
+
+## BasicPostProcess
+
+`BasicPostProcess` applies a single-texture effect chosen from the `Effect` enum.
+
+### Effect enum
+
+```cpp
+enum Effect : uint32_t
+{
+    Copy,             // Pass-through copy
+    Monochrome,       // Greyscale conversion
+    Sepia,            // Sepia-tone conversion
+    DownScale_2x2,    // 2×2 box downsample
+    DownScale_4x4,    // 4×4 box downsample
+    GaussianBlur_5x5, // 5×5 Gaussian blur
+    BloomExtract,     // Extract bright pixels above a threshold
+    BloomBlur,        // Directional Gaussian blur pass used in bloom chains
+    Effect_Max
+};
+```
+
+### API
+
+```cpp
+// Construction
+explicit BasicPostProcess(_In_ ID3D11Device* device);
+
+// Select the effect
+void __cdecl SetEffect(Effect fx);
+
+// Source texture
+void __cdecl SetSourceTexture(_In_opt_ ID3D11ShaderResourceView* value);
+
+// GaussianBlur_5x5 parameter — multiplier on the kernel weights (default 1.0)
+void __cdecl SetGaussianParameter(float multiplier);
+
+// BloomExtract — luminance threshold [0,1]
+void __cdecl SetBloomExtractParameter(float threshold);
+
+// BloomBlur — horizontal flag, kernel size in texels, brightness multiplier
+void __cdecl SetBloomBlurParameters(bool horizontal, float size, float brightness);
+```
+
+### Example: greyscale pass
+
+```cpp
+auto basicPost = std::make_unique<DirectX::BasicPostProcess>(device);
+basicPost->SetEffect(DirectX::BasicPostProcess::Monochrome);
+basicPost->SetSourceTexture(sceneSRV);
+
+// Bind the output render target, then process
+deviceContext->OMSetRenderTargets(1, outputRTV.GetAddressOf(), nullptr);
+basicPost->Process(deviceContext);
+```
+
+### Example: Gaussian blur
+
+```cpp
+basicPost->SetEffect(DirectX::BasicPostProcess::GaussianBlur_5x5);
+basicPost->SetSourceTexture(sceneSRV);
+basicPost->SetGaussianParameter(1.f);  // default kernel weight
+basicPost->Process(deviceContext);
+```
+
+## DualPostProcess
+
+`DualPostProcess` blends two source textures using the `Effect` enum.
+
+### Effect enum
+
+```cpp
+enum Effect : uint32_t
+{
+    Merge,        // Weighted additive blend of two textures
+    BloomCombine, // Combines a bloom texture with the original scene
+    Effect_Max
+};
+```
+
+### API
+
+```cpp
+explicit DualPostProcess(_In_ ID3D11Device* device);
+
+void __cdecl SetEffect(Effect fx);
+
+void __cdecl SetSourceTexture(_In_opt_ ID3D11ShaderResourceView* value);
+void __cdecl SetSourceTexture2(_In_opt_ ID3D11ShaderResourceView* value);
+
+// Merge — weight for each source: output = tex1 * weight1 + tex2 * weight2
+void __cdecl SetMergeParameters(float weight1, float weight2);
+
+// BloomCombine — bloom intensity, base intensity, bloom saturation, base saturation
+void __cdecl SetBloomCombineParameters(float bloom, float base,
+                                        float bloomSaturation, float baseSaturation);
+```
+
+### Example: bloom combine
+
+```cpp
+auto dualPost = std::make_unique<DirectX::DualPostProcess>(device);
+dualPost->SetEffect(DirectX::DualPostProcess::BloomCombine);
+dualPost->SetSourceTexture(bloomBlurSRV);   // blurred bloom texture
+dualPost->SetSourceTexture2(sceneSRV);       // original scene
+dualPost->SetBloomCombineParameters(
+    1.25f,  // bloom intensity
+    1.0f,   // base intensity
+    1.0f,   // bloom saturation
+    1.0f);  // base saturation
+
+deviceContext->OMSetRenderTargets(1, finalRTV.GetAddressOf(), nullptr);
+dualPost->Process(deviceContext);
+```
+
+## ToneMapPostProcess
+
+`ToneMapPostProcess` converts an HDR scene texture to an LDR or HDR10 signal using a selectable tone-mapping operator and electro-optical transfer function.
+
+### Operator enum
+
+```cpp
+enum Operator : uint32_t
+{
+    None,       // Pass-through (linear)
+    Saturate,   // Clamp to [0,1]
+    Reinhard,   // x / (1 + x)
+    ACESFilmic, // Academy Color Encoding System filmic curve
+    Operator_Max
+};
+```
+
+### TransferFunction enum
+
+```cpp
+enum TransferFunction : uint32_t
+{
+    Linear,   // Pass-through
+    SRGB,     // sRGB (Rec.709 primaries + approximate sRGB display curve)
+    ST2084,   // HDR10 (Rec.2020 primaries + ST.2084 / PQ display curve)
+    TransferFunction_Max
+};
+```
+
+### ColorPrimaryRotation enum
+
+```cpp
+enum ColorPrimaryRotation : uint32_t
+{
+    HDTV_to_UHDTV,        // Rec.709 → Rec.2020
+    DCI_P3_D65_to_UHDTV,  // Display P3 → Rec.2020
+    HDTV_to_DCI_P3_D65,   // Rec.709 → Display P3
+};
+```
+
+### API
+
+```cpp
+explicit ToneMapPostProcess(_In_ ID3D11Device* device);
+
+void __cdecl SetOperator(Operator op);
+void __cdecl SetTransferFunction(TransferFunction func);
+
+// Source HDR texture (fp16 or fp32 format)
+void __cdecl SetHDRSourceTexture(_In_opt_ ID3D11ShaderResourceView* value);
+
+// Color rotation for HDR10 output
+void __cdecl SetColorRotation(ColorPrimaryRotation value);
+void __cdecl SetColorRotation(CXMMATRIX value);  // custom 3×3 matrix
+
+// Exposure: EV offset applied before the tone-map operator (default 0)
+void __cdecl SetExposure(float exposureValue);
+
+// ST.2084: paper white brightness in nits (default 200)
+void __cdecl SetST2084Parameter(float paperWhiteNits);
+```
+
+### Example: HDR → SDR tone mapping
+
+```cpp
+auto toneMap = std::make_unique<DirectX::ToneMapPostProcess>(device);
+toneMap->SetOperator(DirectX::ToneMapPostProcess::ACESFilmic);
+toneMap->SetTransferFunction(DirectX::ToneMapPostProcess::SRGB);
+toneMap->SetHDRSourceTexture(hdrSceneSRV);
+toneMap->SetExposure(0.f);  // no exposure compensation
+
+deviceContext->OMSetRenderTargets(1, swapChainRTV.GetAddressOf(), nullptr);
+toneMap->Process(deviceContext);
+```
+
+### Example: HDR10 output
+
+```cpp
+toneMap->SetOperator(DirectX::ToneMapPostProcess::ACESFilmic);
+toneMap->SetTransferFunction(DirectX::ToneMapPostProcess::ST2084);
+toneMap->SetColorRotation(DirectX::ToneMapPostProcess::HDTV_to_UHDTV);
+toneMap->SetST2084Parameter(200.f);  // paper white in nits
+toneMap->SetHDRSourceTexture(hdrSceneSRV);
+toneMap->Process(deviceContext);
+```
+
+## Full bloom pipeline example
+
+<Steps>
+  <Step title="Render scene to an fp16 HDR render target">
+    ```cpp
+    // Bind hdrRTV (DXGI_FORMAT_R16G16B16A16_FLOAT) as the render target
+    // and draw your scene normally.
+    ```
+  </Step>
+  <Step title="Extract bright pixels">
+    ```cpp
+    basicPost->SetEffect(DirectX::BasicPostProcess::BloomExtract);
+    basicPost->SetBloomExtractParameter(0.25f); // threshold
+    basicPost->SetSourceTexture(hdrSceneSRV);
+
+    deviceContext->OMSetRenderTargets(1, bloomExtractRTV.GetAddressOf(), nullptr);
+    basicPost->Process(deviceContext);
+    ```
+  </Step>
+  <Step title="Horizontal blur">
+    ```cpp
+    basicPost->SetEffect(DirectX::BasicPostProcess::BloomBlur);
+    basicPost->SetBloomBlurParameters(/*horizontal=*/true, 4.f, 1.f);
+    basicPost->SetSourceTexture(bloomExtractSRV);
+
+    deviceContext->OMSetRenderTargets(1, bloomBlurHRTV.GetAddressOf(), nullptr);
+    basicPost->Process(deviceContext);
+    ```
+  </Step>
+  <Step title="Vertical blur">
+    ```cpp
+    basicPost->SetBloomBlurParameters(/*horizontal=*/false, 4.f, 1.f);
+    basicPost->SetSourceTexture(bloomBlurHSRV);
+
+    deviceContext->OMSetRenderTargets(1, bloomBlurVRTV.GetAddressOf(), nullptr);
+    basicPost->Process(deviceContext);
+    ```
+  </Step>
+  <Step title="Combine bloom with scene">
+    ```cpp
+    dualPost->SetEffect(DirectX::DualPostProcess::BloomCombine);
+    dualPost->SetSourceTexture(bloomBlurVSRV);
+    dualPost->SetSourceTexture2(hdrSceneSRV);
+    dualPost->SetBloomCombineParameters(1.25f, 1.f, 1.f, 1.f);
+
+    deviceContext->OMSetRenderTargets(1, combinedRTV.GetAddressOf(), nullptr);
+    dualPost->Process(deviceContext);
+    ```
+  </Step>
+  <Step title="Tone-map to the swap chain">
+    ```cpp
+    toneMap->SetHDRSourceTexture(combinedSRV);
+    deviceContext->OMSetRenderTargets(1, swapChainRTV.GetAddressOf(), nullptr);
+    toneMap->Process(deviceContext);
+    ```
+  </Step>
+</Steps>
+
+<Warning>
+Post-process passes read from an SRV while the previous pass wrote to the same texture as an RTV. Always unbind the render target before binding the same texture as an SRV. Failing to do so produces device-removed errors in the D3D debug layer.
+
+```cpp
+// Unbind after each pass:
+ID3D11RenderTargetView* nullRTV = nullptr;
+deviceContext->OMSetRenderTargets(1, &nullRTV, nullptr);
+```
+</Warning>
+
+<Tip>
+For a downsampling chain, use `DownScale_2x2` or `DownScale_4x4` before the blur passes to reduce bandwidth. The bloom extract and blur steps can then operate on a quarter-resolution texture and scale back up at the combine step.
+</Tip>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Effects" href="/rendering/effects">
+    Set up PBREffect with HDR lighting before passing the scene to ToneMapPostProcess.
+  </Card>
+  <Card title="Models" href="/rendering/models">
+    Render 3D models to an HDR render target as input to your post-process chain.
+  </Card>
+</CardGroup>

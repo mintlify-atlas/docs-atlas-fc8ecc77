@@ -1,0 +1,223 @@
+---
+title: "DirectXTK Effects: built-in shaders for Direct3D 11"
+description: "A complete reference for the DirectXTK effects system, covering every built-in shader class, factory types, and the abstract capability interfaces."
+---
+
+The effects system in DirectXTK provides a family of ready-made HLSL shaders exposed as C++ classes. Each class handles shader compilation, constant-buffer management, and device-context binding, so you can focus on configuring material properties rather than writing boilerplate. All types live in `namespace DirectX` with `inline namespace DX11`, making them accessible as both `DirectX::BasicEffect` and `DirectX::DX11::BasicEffect`.
+
+## The `IEffect` interface
+
+Every effect class derives from `IEffect`, which defines two mandatory operations:
+
+```cpp
+class IEffect
+{
+public:
+    // Upload constant buffers and bind shaders to the pipeline.
+    virtual void __cdecl Apply(_In_ ID3D11DeviceContext* deviceContext) = 0;
+
+    // Return the compiled vertex-shader bytecode (needed to create an input layout).
+    virtual void __cdecl GetVertexShaderBytecode(
+        _Out_ void const** pShaderByteCode,
+        _Out_ size_t* pByteCodeLength) = 0;
+};
+```
+
+Call `Apply` once per draw call, after setting the render target and before calling `DrawIndexed`. Call `GetVertexShaderBytecode` once at startup to create a matching `ID3D11InputLayout`.
+
+## Capability interfaces
+
+Four auxiliary interfaces let you work with effects generically, regardless of the concrete type.
+
+| Interface | Purpose | Key methods |
+|-----------|---------|-------------|
+| `IEffectMatrices` | World / view / projection transforms | `SetWorld`, `SetView`, `SetProjection`, `SetMatrices` |
+| `IEffectLights` | Up to 3 directional lights | `SetLightEnabled`, `SetLightDirection`, `SetLightDiffuseColor`, `SetLightSpecularColor`, `EnableDefaultLighting` |
+| `IEffectFog` | Linear depth fog | `SetFogEnabled`, `SetFogStart`, `SetFogEnd`, `SetFogColor` |
+| `IEffectSkinning` | Skeletal animation, up to 72 bones | `SetWeightsPerVertex`, `SetBoneTransforms`, `ResetBoneTransforms` |
+
+`IEffectLights::MaxDirectionalLights` is `3` for all standard effects. `IEffectSkinning::MaxBones` is `72`.
+
+## Built-in effect classes
+
+<CardGroup cols={2}>
+  <Card title="BasicEffect" icon="cube">
+    Texture mapping, vertex colors, directional lighting, fog. Implements `IEffectMatrices`, `IEffectLights`, `IEffectFog`.
+  </Card>
+  <Card title="AlphaTestEffect" icon="droplet">
+    Per-pixel alpha testing via `D3D11_COMPARISON_FUNC`. Implements `IEffectMatrices`, `IEffectFog`.
+  </Card>
+  <Card title="DualTextureEffect" icon="layers">
+    Two-layer multitexturing for lightmaps or detail textures. Implements `IEffectMatrices`, `IEffectFog`.
+  </Card>
+  <Card title="EnvironmentMapEffect" icon="globe">
+    Cubic, spherical, or dual-parabola environment mapping. Implements `IEffectMatrices`, `IEffectLights`, `IEffectFog`.
+  </Card>
+  <Card title="SkinnedEffect" icon="person-running">
+    Skeletal animation with lighting and fog. Implements `IEffectMatrices`, `IEffectLights`, `IEffectFog`, `IEffectSkinning`.
+  </Card>
+  <Card title="NormalMapEffect" icon="map">
+    Per-pixel normal mapping with optional specular map. Implements `IEffectMatrices`, `IEffectLights`, `IEffectFog`. Skinned variant: `SkinnedNormalMapEffect`.
+  </Card>
+  <Card title="PBREffect" icon="sun">
+    Physically-based rendering (roughness/metalness) with image-based lighting. Implements `IEffectMatrices`, `IEffectLights`. Skinned variant: `SkinnedPBREffect`.
+  </Card>
+  <Card title="DebugEffect" icon="bug">
+    Visualises normals, tangents, or bi-tangents as RGB colors for debugging. Implements `IEffectMatrices`.
+  </Card>
+</CardGroup>
+
+`DGSLEffect` and `SkinnedDGSLEffect` support shaders authored in the Visual Studio Shader Designer (DGSL).
+
+### `EnvironmentMapEffect` mapping modes
+
+```cpp
+enum Mapping : uint32_t
+{
+    Mapping_Cube = 0,       // Cubic environment map
+    Mapping_Sphere,         // Spherical environment map
+    Mapping_DualParabola,   // Dual-parabola map (requires Feature Level 10.0)
+};
+```
+
+### `DebugEffect` modes
+
+```cpp
+enum Mode : uint32_t
+{
+    Mode_Default = 0,   // Hemispherical ambient lighting
+    Mode_Normals,       // RGB normals
+    Mode_Tangents,      // RGB tangents
+    Mode_BiTangents,    // RGB bi-tangents
+};
+```
+
+## Creating and using BasicEffect
+
+<Steps>
+  <Step title="Create the effect">
+    Construct the effect with a `ID3D11Device*`. The effect compiles shaders on first use.
+
+    ```cpp
+    auto effect = std::make_unique<DirectX::BasicEffect>(device);
+    ```
+  </Step>
+  <Step title="Configure material properties">
+    ```cpp
+    effect->SetDiffuseColor(DirectX::Colors::CornflowerBlue);
+    effect->SetSpecularColor(DirectX::Colors::White);
+    effect->SetSpecularPower(32.f);
+    effect->SetTextureEnabled(true);
+    effect->SetTexture(myShaderResourceView);
+    ```
+  </Step>
+  <Step title="Enable lighting">
+    ```cpp
+    effect->SetLightingEnabled(true);
+    effect->EnableDefaultLighting();   // Sets three preset directional lights
+
+    // Or configure manually (up to IEffectLights::MaxDirectionalLights = 3)
+    effect->SetLightEnabled(0, true);
+    effect->SetLightDirection(0, DirectX::XMVectorSet(0.f, -1.f, -1.f, 0.f));
+    effect->SetLightDiffuseColor(0, DirectX::Colors::White);
+    ```
+  </Step>
+  <Step title="Create the input layout">
+    ```cpp
+    void const* shaderByteCode;
+    size_t byteCodeLength;
+    effect->GetVertexShaderBytecode(&shaderByteCode, &byteCodeLength);
+
+    Microsoft::WRL::ComPtr<ID3D11InputLayout> inputLayout;
+    device->CreateInputLayout(
+        DirectX::VertexPositionNormalTexture::InputElements,
+        DirectX::VertexPositionNormalTexture::InputElementCount,
+        shaderByteCode, byteCodeLength,
+        inputLayout.GetAddressOf());
+    ```
+  </Step>
+  <Step title="Render">
+    ```cpp
+    effect->SetMatrices(worldMatrix, viewMatrix, projMatrix);
+    effect->Apply(deviceContext);
+    deviceContext->IASetInputLayout(inputLayout.Get());
+    deviceContext->DrawIndexed(indexCount, 0, 0);
+    ```
+  </Step>
+</Steps>
+
+## PBREffect with image-based lighting
+
+`PBREffect` uses a roughness/metalness material model and requires pre-filtered IBL textures (a radiance cube map with mips and an irradiance cube map).
+
+```cpp
+auto pbr = std::make_unique<DirectX::PBREffect>(device);
+
+// Set constant PBR material values (override when no textures are bound)
+pbr->SetConstantAlbedo(DirectX::XMVectorSet(0.8f, 0.6f, 0.4f, 1.f));
+pbr->SetConstantMetallic(0.f);
+pbr->SetConstantRoughness(0.5f);
+
+// Bind surface textures: albedo, normal, RMA (roughness/metallic/AO)
+pbr->SetSurfaceTextures(albedoSRV, normalSRV, rmaSRV);
+
+// Optional emissive texture
+pbr->SetEmissiveTexture(emissiveSRV);
+
+// Bind pre-filtered IBL textures
+// numRadianceMips: number of mip levels in the radiance cube map
+pbr->SetIBLTextures(radianceSRV, numRadianceMips, irradianceSRV);
+
+pbr->EnableDefaultLighting();
+pbr->SetMatrices(world, view, proj);
+pbr->Apply(deviceContext);
+```
+
+<Note>
+`PBREffect` always uses per-pixel lighting. Calls to `SetLightingEnabled`, `SetPerPixelLighting`, `SetAmbientLightColor`, and `SetLightSpecularColor` are no-ops; they are unsupported by the PBR model.
+</Note>
+
+## EffectFactory and PBREffectFactory
+
+`EffectFactory` creates and caches effect instances when loading models. Pass it to `Model::CreateFromCMO` or `Model::CreateFromSDKMESH`.
+
+```cpp
+// Standard factory — creates BasicEffect / NormalMapEffect instances
+DirectX::EffectFactory fxFactory(device);
+fxFactory.SetDirectory(L"Assets/Textures");  // texture search path
+fxFactory.EnableNormalMapEffect(true);        // use NormalMapEffect when normal map is present
+fxFactory.SetSharing(true);                   // cache and reuse effect instances (default)
+
+auto model = DirectX::Model::CreateFromCMO(device, L"MyModel.cmo", fxFactory);
+
+// PBR factory — creates PBREffect instances
+DirectX::PBREffectFactory pbrFactory(device);
+pbrFactory.SetDirectory(L"Assets/PBR");
+
+auto pbrModel = DirectX::Model::CreateFromSDKMESH(device, L"MyModel.sdkmesh", pbrFactory);
+```
+
+<Tip>
+Call `fxFactory.ReleaseCache()` when you want to free cached textures and effects between level loads.
+</Tip>
+
+## DGSL effects
+
+`DGSLEffect` targets shaders built with the Visual Studio Shader Designer. Pass a compiled `ID3D11PixelShader*` to override the default shader. Use `DGSLEffectFactory` and `DGSLEffectFactory::CreateDGSLEffect` when loading `.cmo` models that reference custom DGSL pixel shaders. `DGSLEffect` supports up to 8 textures (`MaxTextures = 8`) and 4 directional lights (`MaxDirectionalLights = 4`).
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Models" href="/rendering/models">
+    Load CMO, SDKMESH, and VBO models and integrate them with EffectFactory.
+  </Card>
+  <Card title="Geometric primitives" href="/rendering/geometric-primitives">
+    Draw built-in 3D shapes using a custom effect and input layout.
+  </Card>
+  <Card title="Post-process" href="/rendering/post-process">
+    Apply full-screen effects after the main render pass.
+  </Card>
+  <Card title="SpriteBatch" href="/rendering/sprite-batch">
+    Render 2D sprites and UI elements efficiently.
+  </Card>
+</CardGroup>

@@ -1,0 +1,134 @@
+---
+title: "GraphicsMemory: dynamic GPU memory management"
+description: "Allocate and commit short-lived GPU memory for per-frame constant buffer uploads, with a singleton interface and automatic back-buffer tracking."
+---
+
+`GraphicsMemory` manages a pool of dynamic GPU-visible memory designed for short-lived per-frame allocations such as constant buffer data. Each frame you allocate from the pool, fill in your data, and call `Commit()` at the end of the frame to advance the ring buffer so the GPU can safely reuse memory from completed frames.
+
+On Xbox One, where the GPU and CPU share physical memory and map into each other's address spaces, `GraphicsMemory` is essential: constant buffers must come from a write-combining ESRAM or DRAM region that is visible to both processors. On desktop Direct3D 11, the class still provides a convenient abstraction over `Map`/`Unmap` for dynamic constant buffer uploads, but it is optional — you can also update constant buffers directly through `ID3D11DeviceContext::Map`.
+
+---
+
+## Construction
+
+```cpp
+#include "GraphicsMemory.h"
+
+// Create one instance per device. backBufferCount controls how many frames
+// of allocations are kept alive before memory is reclaimed (default: 2).
+auto graphicsMemory = std::make_unique<DirectX::GraphicsMemory>(
+    d3dDevice,
+    2 /* backBufferCount */);
+```
+
+The `backBufferCount` parameter must match the number of back buffers in your swap chain. Memory from frame N is not reclaimed until frame `N + backBufferCount` has been committed, ensuring the GPU has finished reading the data.
+
+`GraphicsMemory` is move-constructible and move-assignable but not copyable.
+
+---
+
+## Singleton pattern
+
+`GraphicsMemory` exposes a static `Get()` accessor so that internal DirectXTK subsystems (such as the built-in effects and `PrimitiveBatch`) can allocate memory without holding an explicit pointer to your instance:
+
+```cpp
+// After constructing your GraphicsMemory instance, retrieve it anywhere via:
+DirectX::GraphicsMemory& mem = DirectX::GraphicsMemory::Get();
+```
+
+<Warning>
+Only one `GraphicsMemory` instance may exist per application. Constructing a second instance will fail. Always create `GraphicsMemory` during device initialization and destroy it during device cleanup.
+</Warning>
+
+---
+
+## Allocating memory
+
+```cpp
+void* Allocate(
+    ID3D11DeviceContext* context,  // device context for the allocation
+    size_t               size,     // number of bytes to allocate
+    int                  alignment // alignment in bytes (must be a power of 2)
+);
+```
+
+`Allocate` returns a CPU-writable pointer into the ring buffer. Write your constant buffer data directly into the returned pointer — no separate copy step is needed. The pointer remains valid until `Commit()` is called for the corresponding frame.
+
+```cpp
+// Allocate space for a per-object constant buffer
+struct ObjectConstants
+{
+    DirectX::XMFLOAT4X4 worldViewProj;
+    DirectX::XMFLOAT4   color;
+};
+
+void* mem = graphicsMemory->Allocate(d3dContext, sizeof(ObjectConstants), 16);
+
+auto* cb = static_cast<ObjectConstants*>(mem);
+XMStoreFloat4x4(&cb->worldViewProj, XMMatrixTranspose(wvp));
+cb->color = { 1.f, 1.f, 1.f, 1.f };
+```
+
+<Tip>
+On Xbox One (`_XBOX_ONE && _TITLE`), the `ConstantBuffer<T>` template in `BufferHelpers.h` calls `GraphicsMemory::Get().Allocate()` internally when you call `SetData()`. You do not need to call `Allocate` directly if you are using `ConstantBuffer<T>`.
+</Tip>
+
+---
+
+## Committing at end of frame
+
+Call `Commit()` exactly once per frame, after all draw calls and before `Present()`:
+
+```cpp
+// End of frame — advance the ring buffer
+graphicsMemory->Commit();
+
+// Then present
+swapChain->Present(1, 0);
+```
+
+`Commit()` does not flush the GPU command queue; it only advances the CPU-side ring buffer pointer so that memory from `backBufferCount` frames ago becomes available for reuse.
+
+---
+
+## Relationship with ConstantBuffer
+
+The `ConstantBuffer<T>` template in `BufferHelpers.h` is the higher-level alternative to calling `GraphicsMemory::Allocate` directly. On desktop Direct3D 11 it uses `Map`/`Unmap` with `D3D11_MAP_WRITE_DISCARD` on a dedicated `ID3D11Buffer`. On Xbox One it delegates to `GraphicsMemory` automatically:
+
+```cpp
+#include "BufferHelpers.h"
+
+// Desktop D3D11 path: manages its own ID3D11Buffer
+DirectX::ConstantBuffer<ObjectConstants> cb(d3dDevice);
+
+// Per-frame update
+cb.SetData(d3dContext, myConstants);
+
+// Bind to the pipeline
+auto* buf = cb.GetBuffer();
+d3dContext->VSSetConstantBuffers(0, 1, &buf);
+```
+
+On Xbox One, `SetData` takes an additional `void** grfxMemory` out-parameter that receives the `GraphicsMemory`-allocated pointer, which you then bind using the Xbox-specific constant buffer binding API.
+
+---
+
+## Lifecycle summary
+
+<Steps>
+  <Step title="Initialize">
+    Create `GraphicsMemory` immediately after creating your `ID3D11Device`. Pass the same `backBufferCount` you pass to `IDXGISwapChain::CreateSwapChain`.
+  </Step>
+  <Step title="Allocate per frame">
+    Call `Allocate()` for each dynamic constant buffer or other per-frame data block you need. Write your data into the returned pointer.
+  </Step>
+  <Step title="Commit">
+    After all draw calls for the frame are recorded, call `Commit()` once to advance the ring buffer.
+  </Step>
+  <Step title="Present">
+    Call `IDXGISwapChain::Present`. The GPU will now consume the memory you wrote. After `backBufferCount` frames have been committed, that memory is reclaimed automatically.
+  </Step>
+  <Step title="Shutdown">
+    Destroy the `GraphicsMemory` instance before releasing the `ID3D11Device`.
+  </Step>
+</Steps>
